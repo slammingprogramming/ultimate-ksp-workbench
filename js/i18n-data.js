@@ -313,6 +313,12 @@
     ['Expected contract income (funds)', 'Ingresos esperados por contratos (fondos)', 'Erwartete Vertragseinnahmen (Geld)', 'Revenus attendus des contrats (fonds)', 'Receita esperada de contratos (fundos)', '契約による想定収入（資金）'],
     ['Expected science income', 'Ciencia esperada', 'Erwartete Wissenschaft', 'Science attendue', 'Ciência esperada', '想定サイエンス収入'],
     ['Import mod parts (.cfg)…', 'Importar piezas de mods (.cfg)…', 'Mod-Teile importieren (.cfg)…', 'Importer des pièces de mod (.cfg)…', 'Importar peças de mods (.cfg)…', 'Modパーツをインポート (.cfg)…'],
-  ];
+    ['Aircraft', 'Aeronaves', 'Flugzeuge', 'Aéronefs', 'Aeronaves', '航空機'],
+    ['Import .craft…', 'Importar .craft…', '.craft importieren…', 'Importer un .craft…', 'Importar .craft…', '.craftをインポート…'],
+    ['Level flight', 'Vuelo nivelado', 'Geradeausflug', 'Vol en palier', 'Voo nivelado', '水平飛行'],
+    ['Take-off and range', 'Despegue y alcance', 'Start und Reichweite', 'Décollage et portée', 'Decolagem e alcance', '離陸と航続距離'],
+    ['Compare worlds', 'Comparar mundos', 'Welten vergleichen', 'Comparer les mondes', 'Comparar mundos', '天体を比較'],
+  ['Rover routes', 'Rutas de rover', 'Rover-Routen', 'Itinéraires de rover', 'Rotas de rover', 'ローバーのルート'],
+];
   return { languages: languages, rows: rows };
 });

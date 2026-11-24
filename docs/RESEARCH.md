@@ -353,3 +353,22 @@ biomes and its frequency. How it is paid (read from `Expansions.Serenity.Deploye
   converters that output charge (fuel cells), `RESOURCE ElectricCharge` for batteries and stored charge, electric engines. Checked against the stock configs (every
   number matches the bundled data) and against Near Future Solar (29 panels) and Near Future Electrical (RTGs, reactors, batteries).
 * **Not read:** engine alternators, the whole-vessel thermal model behind a panel's temperature, and mods' own non-standard power modules.
+
+## 10. Aerodynamics and aircraft (read from the game, 2026-11-23)
+
+Sources: IL of `ModuleLiftingSurface`, `ModuleControlSurface`, `ModuleEngines`, `ModuleResourceIntake`, `ModuleRoboticRotationServo`/`ModuleRoboticServoRotor`, `DragCubeList` and `Part.DragCubes`;
+`Physics.cfg` (lift and drag multipliers, the body-lift and Mach curves); `PartDatabase.cfg` (the game's cache of each part's drag cubes). The builder is `scripts/build-flight-data.js` (output `js/flight-data.js`, 483 parts: 472 with drag cubes, 74 lifting, 12 intakes, 48 engines with curves, 8 rotors, 14 wheels).
+
+* **Lift** per surface: `q x liftMultiplier x liftCurve(|dot(velocityDir, normal)|) x machCurve(M) x coefficient`, signed by the side the air meets; drag from lift (`liftDragMultiplier x dragCurve`); control surfaces deflect the normal by `ctrlSurfaceRange x deflection`.
+* **Drag cubes**: six face areas, per-face drag coefficients with their Mach curves, blended by the airflow direction; faces covered by attach nodes are occluded (node-based, as the game does).
+* **Body lift** is the cube's lift term on parts with `bodyLiftMultiplier`.
+* **Blades**: displaced-velocity surfaces; dynamic pressure and Mach number come from the speed at the offset point (flight speed plus the rotation `omega x r`); the torque is the blades' moment about the rotor axis.
+* **Jet thrust**: `maxThrust x (Isp(p)/Isp(vac)) x velCurve(M) x throttle`, the intake supply against `IntakeAir` per unit of fuel; flameout below the engine's flow limit; oxygen only on Kerbin and Laythe.
+* **Servo electric draw**: `baseEC x (motor output %) x (rpm / reference rpm)`.
+* **Not read / assumed:** the exact intake facing, engine thrust transform direction, blade normal after pitch, rotor rpm under throttle, and the part-tree rule for which blades belong to a rotor (assumed from the craft's tree). **No comparison with an actual flight in the game has been made**; results are formula-faithful but unvalidated.
+
+### Wheels and staging (session 6, later)
+
+* `ModuleWheelMotor.FixedUpdate` (IL): the drive torque is `torqueCurve.Evaluate(|angularVelocity x radius|)` (kN m, by rim speed); `OnWheelSetup` takes the maximum of the curve as `maxDriveTorque` and sets `maxRpm` from `wheelSpeedMax` (m/s) and the radius. Force at the ground = torque / radius. `ModuleWheelMotorSteering` (the XL3 wheel) is the same plus steering torque. The EC rate is the `RESOURCE` rate at full drive input.
+* The wheel friction numbers (`frictionAdherent` 0.3, `frictionPeak` 1.5 at slip `peakStart` 3, `frictionLimit` 1.3) are read from `ModuleWheelBase`; the model uses the peak. Rolling resistance is my assumption (2%).
+* Staging in the flight simulation reuses the rules of `Craft.stages` (decoupler node, tank priority `sepI*10+resPri`, no-crossfeed parts, fuel ducts, solid fuel in its own part).

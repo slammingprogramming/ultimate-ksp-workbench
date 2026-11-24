@@ -1,0 +1,80 @@
+# Aircraft: flight performance
+
+The **Aircraft** tab takes a `.craft` file and works out how it flies: the angle of attack and thrust for level flight, the speed range and ceiling,
+the take-off run, the range, how a rotor craft hovers, and how all of it changes on other worlds with air (Kerbin, Laythe, Duna, Eve).
+
+Most cards are **steady-state calculators** (can this fly, how fast, how high, how far). Three are simulated in time: the **ascent to orbit** (with staging), the **entry from orbit** and the **approach and landing**. None of it is a flight model you could hand-fly: no roll or yaw in the simulated flights, and nothing has been compared with flights in the game.
+
+## Using it
+
+1. Open **Aircraft**, press **Import .craft…** and choose one or more files (up to eight are kept).
+2. Pick the **body**, how much **propellant** is carried, the **engine mode** (air-breathing, or closed cycle for multi-mode engines such as the R.A.P.I.E.R.) and the **landing gear** position.
+3. If the wings come out upside down ("lift" is negative), set **Wing normal points** to "the other way". The tab detects the up direction from the wing normals and the gear; it can be wrong for craft with no wings or odd layouts.
+
+Cards:
+
+| Card | What it gives |
+|---|---|
+| Level flight | angle of attack and pitch-surface deflection that hold the altitude and speed you enter, lift and drag, the thrust needed against what is available, throttle, best climb, pitch stability, air supply, rotor motor charge, propellant flow |
+| Hover | for craft with vertical rotors: the weight, the most the rotors can lift and at what blade pitch, the blade pitch that hovers, the motor torque needed against what the motor gives, the charge per second |
+| Sideways stability and control | weathercock (yaw) stability and the dihedral effect from the part forces with a 2° slip, the control power of the surfaces about each axis, the moments of inertia, the turning rate that gives at full deflection, and the sideslip (and so the crosswind) the rudders can hold |
+| Forward flight on rotors | for craft with vertical rotors: for each speed the blade pitch and the forward tilt of the craft that carry the weight and balance the drag, the motor torque used and the charge a second |
+| Ascent to orbit | a time-domain flight from the runway or the launch pad to orbit **with staging**: the climb, the stages firing in the order of the craft file, the engine switch of a multi-mode engine (R.A.P.I.E.R.) from air to its own oxidiser, the coast to the top and the circularising burn; apoapsis and periapsis reached, the stages fired and dropped, the highest dynamic pressure, propellant burned, a chart of altitude and speed against time, and a button that tries five dynamic-pressure limits and keeps the best |
+| Entry from orbit | an unpowered glide from an orbit whose periapsis you set, at a set or scheduled nose-up angle: peak g, dynamic pressure, a heating comparison figure, speed and height at the end, and the ground distance covered |
+| Approach and landing | the stall speed with the gear down, the approach and touchdown speeds, the glide angle and sink rate with the engines idle, the distance to clear an obstacle, and the roll-out with and without brakes |
+| Envelope | for each altitude the slowest and fastest level-flight speed with the engines at full throttle and the best climb; the service ceiling (best climb still 0.5 m/s) |
+| Take-off and range | the ground roll (distance, time, speed at lift-off) at a fixed nose angle and rolling friction, and the range and endurance at a cruise altitude and speed (a 24-step burn with the mass falling and the craft re-trimmed each step) |
+| Other worlds | the same craft's slowest and fastest speeds, climb and ceiling on every body with an atmosphere |
+
+## What is calculated, and from what
+
+Numbers come from the game's own files and code, read with the same tools as the rest of the app (`tools/ildump`, `Physics.cfg`, `PartDatabase.cfg`; see RESEARCH section 10):
+
+* **Lift and drag of wings and control surfaces** from the part's lift curves, the global lift multiplier and the dynamic pressure; the internal drag that lift causes.
+* **Drag of every part** from the game's own drag cubes (the six face areas, drag coefficients and their Mach curves), with the faces that are covered by an attached part removed.
+* **Body lift** for the parts that have it (fuselages, nacelles).
+* **Jet thrust** from each engine's velocity curve and Isp curves, the throttle, the air density and the oxygen; **intake air** supply against the air each air-breathing engine needs, with a flame-out when the supply or the Mach range is lost.
+* **Blades**: each blade's lift and drag at the speed of its offset point (rotation included), at the rotor's rpm and blade pitch; the torque the motor must supply; the servo's electric draw.
+* **Atmosphere** from the game's curves (`KSPReentry.air`): density, pressure, sound speed; oxygen exists only on Kerbin and Laythe.
+* **Trim**: angle of attack found so that lift plus the engines' upward share equals the weight, with pitch surfaces deflected until the pitching moment about the centre of mass is zero.
+
+## What is not modelled (be honest with yourself about this)
+
+* The ascent, entry and landing are two-dimensional point-mass flights in the pitch plane: no roll or yaw, no turning, no gusts, no gear or leg physics, no structural limits. The pitch surfaces are assumed to hold the trim at every angle of attack the guidance asks for; the share of the flight where they could not is reported, a rocket steers with gimbals which are not modelled.
+* **Staging** follows the stage numbers in the craft file: the first stage lights at the start; the next fires when every lit engine has run dry (or at once when it only drops spent parts); a decoupler lets go of what hangs on its far side and the craft is rebuilt without it. Engines draw from the tanks they can reach (not through a decoupler or a no-crossfeed part; fuel ducts as in the Missions tab; solid fuel only from its own part), highest priority first. Not modelled: hot staging, boosters that separate while the core still burns by design (they separate when they are dry), fairings, parachutes, and anything that depends on the pilot choosing when to stage. A craft with an under-powered upper stage (thrust under its weight) will not reach orbit in this guidance even where a good pilot would.
+* **Entry** is an unpowered glide at a set nose-up angle. The heating number is the Sutton-Graves figure for a 1 m nose radius: a comparison between entries, not a part temperature (the game's heating is per part and depends on shielding, which is not modelled).
+* **Landing** gives speeds and distances from the lift and drag at the approach speed with the gear down; flare technique and gear limits are the pilot's, and not modelled.
+* **Sideways figures** come from the same part forces at a 2° slip, with the parts as point masses for the inertia. They say whether the craft is stable and how strongly it can be turned, not how it feels.
+* The ascent guidance is a plain heuristic (hold a dynamic pressure on the way up, switch engine mode when the craft stops gaining energy, coast, burn level at the top). A good pilot can do better, so a craft that fails here may still reach orbit by hand. The body's rotation is included and the launch goes east.
+* Plasma blackout is on the Reentry tab, not in the entry card.
+* Take-off assumes full throttle and a fixed nose angle.
+* Fuel flows are for the engines at the throttle needed; fuel lines and tank draining order are not simulated in the range calculation (the propellant is one pool, burned by whichever engines use it).
+* Electric endurance is the charge on board divided by the motors' draw at the speed asked for (nothing recharges in that estimate: solar panels are not counted).
+* Rotor craft: hover (in still air), forward flight (collective and tilt) and propellers are solved; there is no cyclic, no tail rotor, no flapping and no retreating-blade stall, so the top speed of a helicopter in the forward-flight card is an upper bound. The motor's torque limit is applied by slowing the rotor (the table says so).
+* A craft built upright but saved as an SPH (some community craft) is flagged with a warning and the axes are guessed; use "Wing normal points: the other way" if lift comes out negative.
+
+## Propellers and rotor limits
+
+A propeller's blades have a fixed pitch unless the pilot moves it. The tab offers **Best for the speed** (the pitch a pilot would choose at each speed, the default) and **As saved in the file**; a craft saved with a cruise pitch of 70 degrees cannot take off in the second mode, and the first shows what the same craft can do with the pitch worked. The rotor's `rpmLimit` caps its speed and `servoMotorLimit` its torque; a 0 in the file (common when an action group sets them in flight) is read as unset, full.
+
+## Checked against community craft
+
+The model was run over about 30 public craft files (aircraft and rockets, downloaded from public GitHub repositories of craft files, stock parts only for the ones used) to look for failures. This found and fixed: an old craft-file format whose attachment ids were not read (stacked parts then counted their covered end faces, which made fuselages look three times as draggy), and rotor limits read as the wrong quantity. It does **not** prove the absolute numbers: the authors rarely state performance, and no reference flights were available to compare. Results are of the right size (a light jet fighter at 250 to 750 m/s depending on its engines, L/D of 3 to 6 at cruise, a single-stage rocket needing about 4,500 m/s to reach a low Kerbin orbit), which is what the game's own rules would give, but they are not calibrated numbers.
+
+## Assumptions that are mine, not the game's
+
+Marked so you know where an answer may be off:
+
+* An intake faces along the part's +Y, an engine pushes along the part's +Y, a blade's normal is the rotor axis with the pitch applied about the blade's span.
+* A rotor spins at its limit times the throttle; a rotor's blades are the parts below it in the part tree.
+* The servo's motor output is treated as a percentage of its maximum torque for the electric draw.
+* Take-off friction 0.03 and a nose angle of 8° (both editable).
+* A blade part's "up" and the craft's "forward/up" axes are read from the craft file (SPH: forward +Z, up +Y; VAB: forward +Y).
+
+## Craft that did not work in the ascent
+
+Of the downloaded craft, a two-stage rocket and the R3X1 spaceplane-rocket reach orbit in the simulation; "Iris" does not (its upper stages have a thrust-to-weight under one and it needs about 4,800 m/s of vacuum delta-v, which is marginal). Check a craft's delta-v on the Missions tab first.
+
+## Not yet checked against flights in the game
+
+The formulas reproduce the game's code, but **absolute numbers have not been compared with flights in the game.** Treat top speeds, ranges and take-off runs as estimates until you have compared a craft you know. If a figure is far off, please open an issue with the craft file (or its numbers: top speed, take-off speed and ceiling in the game) so the model can be calibrated. A web search for published stock figures to calibrate against (terminal velocities, plane top speeds) found only anecdotes for older game versions, so none were used.

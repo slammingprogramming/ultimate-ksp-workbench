@@ -54,7 +54,7 @@ async function main() {
     await page.goto(base);
     await page.waitForSelector('#tabs button');
     const tabs = await page.$$eval('#tabs button', (bs) => bs.map((b) => b.id));
-    assert.deepEqual(tabs, ['tabbtn-chain', 'tabbtn-finder', 'tabbtn-reach', 'tabbtn-scenario', 'tabbtn-tracker', 'tabbtn-planner', 'tabbtn-netplan', 'tabbtn-energy', 'tabbtn-network', 'tabbtn-reentry', 'tabbtn-transfer', 'tabbtn-career', 'tabbtn-missions', 'tabbtn-landing', 'tabbtn-antennas', 'tabbtn-help']);
+    assert.deepEqual(tabs, ['tabbtn-chain', 'tabbtn-finder', 'tabbtn-reach', 'tabbtn-scenario', 'tabbtn-tracker', 'tabbtn-planner', 'tabbtn-netplan', 'tabbtn-energy', 'tabbtn-network', 'tabbtn-reentry', 'tabbtn-transfer', 'tabbtn-career', 'tabbtn-missions', 'tabbtn-landing', 'tabbtn-flight', 'tabbtn-rover', 'tabbtn-antennas', 'tabbtn-help']);
     for (const id of tabs) {
       await page.click('#' + id);
       const panel = '#tab-' + id.replace('tabbtn-', '');
@@ -252,6 +252,38 @@ async function main() {
     assert.match(await page.innerText('#tab-energy'), /RTG/);
     assert.ok(!/\bnull\b|\bundefined\b|NaN/.test(await page.innerText('#tab-energy')), 'energy shows no null/undefined/NaN');
     step('energy planning');
+
+
+    // Aircraft: import a two-stage rocket, fly the ascent with staging, the entry and read the cards; Rover routes: plan a route
+    await page.click('#tabbtn-flight');
+    const NL = String.fromCharCode(10), TB = String.fromCharCode(9);
+    const rocketRows = [['mk1pod.v2', 0, -1], ['fuelTank_long', -1.1, -1, [360, 440]], ['liquidEngine3_v2', -2.7, 1], ['Decoupler_1', -3.0, 1]];
+    let ry = -3.5;
+    for (let i = 0; i < 4; i++) { rocketRows.push(['fuelTank_long', ry, -1, [360, 440]]); ry -= 1.9; }
+    rocketRows.push(['liquidEngineMainsail_v2', ry, 2]);
+    const nm = rocketRows.map((r, i) => r[0] + '_' + (1000 + i));
+    let craftText = 'ship = Smoke' + NL + 'version = 1.12.5' + NL + 'type = VAB' + NL;
+    rocketRows.forEach((r, i) => {
+      craftText += 'PART' + NL + '{' + NL + TB + 'part = ' + nm[i] + NL + TB + 'pos = 0,' + r[1] + ',0' + NL + TB + 'rot = 0,0,0,1' + NL + TB + 'istg = ' + r[2] + NL;
+      if (i + 1 < rocketRows.length) craftText += TB + 'link = ' + nm[i + 1] + NL;
+      if (r[3]) craftText += TB + 'RESOURCE' + NL + TB + '{' + NL + TB + TB + 'name = LiquidFuel' + NL + TB + TB + 'amount = ' + r[3][0] + NL + TB + TB + 'maxAmount = ' + r[3][0] + NL + TB + '}' + NL + TB + 'RESOURCE' + NL + TB + '{' + NL + TB + TB + 'name = Oxidizer' + NL + TB + TB + 'amount = ' + r[3][1] + NL + TB + TB + 'maxAmount = ' + r[3][1] + NL + TB + '}' + NL;
+      craftText += '}' + NL;
+    });
+    await page.setInputFiles('#tab-flight input[aria-label="KSP craft file for flight"]', { name: 'smoke.craft', mimeType: 'text/plain', buffer: Buffer.from(craftText) });
+    await page.waitForSelector('#tab-flight >> text=Ascent to orbit on Kerbin', { timeout: 30000 });
+    await page.click('#tab-flight button:has-text("Fly the ascent")');
+    await page.waitForSelector('#tab-flight >> text=In orbit.', { timeout: 60000 });
+    assert.match(await page.innerText('#tab-flight'), /stages fired/i);
+    await page.click('#tab-flight button:has-text("Fly the entry")');
+    await page.waitForSelector('#tab-flight >> text=Highest deceleration', { timeout: 60000 });
+    assert.match(await page.innerText('#tab-flight'), /Approach and landing on Kerbin/);
+    assert.ok(!/\bnull\b|\bundefined\b|NaN/.test(await page.innerText('#tab-flight')), 'aircraft tab shows no null/undefined/NaN');
+    step('aircraft: staged ascent, entry, landing');
+
+    await page.click('#tabbtn-rover');
+    await page.waitForSelector('#tab-rover >> text=Fastest', { timeout: 30000 });
+    assert.ok(!/\bnull\b|\bundefined\b|NaN/.test(await page.innerText('#tab-rover')), 'rover tab shows no null/undefined/NaN');
+    step('rover routes');
 
     // Planner budget fields are there and keep their value
     await page.click('#tabbtn-planner');

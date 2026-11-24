@@ -1,0 +1,233 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+/* Rover route planner. Pure logic, no DOM.
+ *
+ * Finds a way across a body from one point to another over the terrain grid of terrain-data.js (128 x 64 cells; about 29 km east-west at the Kerbin equator,
+ * 15 km at the Mun): which cells a rover can cross for a steepest slope you set, the fastest, the safest and the shortest chain of cells, the time it takes,
+ * the climb along the way, and whether any route exists at all (and if not, the steepest slope a rover would have to be able to take to connect the two points).
+ *
+ * What the numbers are: each cell knows its mean height and the 25th, 50th and 90th percentile of the slope inside it, measured on the game's own height map
+ * (see landing.js). So a cell with a median slope of 8 degrees and a 90th percentile of 20 has about one tenth of its ground steeper than 20 degrees. A route
+ * through the cell is "safe" for a slope limit when little of it is steeper than the limit. The grid is regional: it cannot see a crater wall, a boulder field
+ * or a gully that is smaller than a cell; the game adds that noise on top of the height map. So this plans corridors, and the last kilometres still need eyes.
+ * The speed model (slower on steeper ground) is an assumption of this tool, not a game rule, unless a vehicle is given: then the speed and the steepest slope
+ * come from the craft's own wheels (the motor's torque curve over the speed of the rim, the wheel radius, the traction the wheel's friction curve allows, the
+ * weight) and the charge from the motors' rates.
+ */
+(function (root, factory) {
+  if (typeof module === 'object' && module.exports) module.exports = factory(require('./landing.js'), require('./data.js'), require('./flight-data.js'), require('./craft.js'));
+  else root.KSPRover = factory(root.KSPLanding, root.KSPData, root.KSPFlightData, root.KSPCraft);
+})(typeof self !== 'undefined' ? self : this, function (Land, Data, FD, Craft) {
+  'use strict';
+
+  const GW = Land.GW, GH = Land.GH, N = GW * GH;
+  const DEG = Math.PI / 180;
+  const MODES = { fast: 'Fastest', safe: 'Safest', short: 'Shortest', balanced: 'Balanced' };
+
+  /** A small binary min-heap of [key, node]. */
+  class Heap {
+    constructor() { this.a = []; }
+    push(k, v) { const a = this.a; a.push([k, v]); let i = a.length - 1; while (i > 0) { const p = (i - 1) >> 1; if (a[p][0] <= a[i][0]) break; [a[p], a[i]] = [a[i], a[p]]; i = p; } }
+    pop() {
+      const a = this.a, top = a[0], last = a.pop();
+      if (a.length) { a[0] = last; let i = 0; for (;;) { const l = 2 * i + 1, r = l + 1; let m = i; if (l < a.length && a[l][0] < a[m][0]) m = l; if (r < a.length && a[r][0] < a[m][0]) m = r; if (m === i) break; [a[m], a[i]] = [a[i], a[m]]; i = m; } }
+      return top;
+    }
+    get size() { return this.a.length; }
+  }
+
+  const neighbours = (i) => {
+    const cx = i % GW, cy = (i / GW) | 0, out = [];
+    for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
+      if (!dx && !dy) continue;
+      const y = cy + dy; if (y < 0 || y >= GH) continue;
+      out.push(y * GW + ((cx + dx + GW) % GW));
+    }
+    return out;
+  };
+
+  /** Per-cell facts for one body and one slope limit: risk (share of the ground steeper than the limit, 0..1), height, whether it is open water. */
+  function field(name, maxSlope, opts) {
+    const b = Land.body(name);
+    if (!b) return { error: 'No terrain data for ' + name };
+    if (!b.hasHeight) return { error: name + ' has no height map in the game files (its terrain is made of noise), so slopes are not known here. Use the Landing tab for its biomes.' };
+    const ocean = Land.OCEAN.indexOf(name) >= 0 && !(opts && opts.water);
+    const risk = new Float32Array(N), alt = new Float32Array(N), water = new Uint8Array(N), q50 = new Float32Array(N), q90 = new Float32Array(N);
+    for (let i = 0; i < N; i++) {
+      const sl = Land.slopes(b, i);
+      risk[i] = 1 - Land.flatShare(sl, maxSlope);
+      alt[i] = b.hMean[i];
+      q50[i] = sl.q50; q90[i] = sl.q90;
+      water[i] = ocean && b.hMean[i] <= 0 ? 1 : 0;
+    }
+    return { body: b, risk: risk, alt: alt, water: water, q50: q50, q90: q90 };
+  }
+
+  /** Time (s) to cross one step of dKm between cells a and b at the top speed vmax (m/s), and the speed factor: slower on steeper ground, with the macro grade between the
+   *  two cell heights added to the roughness inside them. */
+  function step(f, a, b, dKm, vmax, maxSlope, veh) {
+    const grade = Math.atan2(f.alt[b] - f.alt[a], dKm * 1000) / DEG;                 // the lie of the land between the cell centres, degrees (up is positive)
+    const rough = (f.q50[a] + f.q50[b]) / 2;
+    const eff = rough + Math.max(0, grade) * 1 + Math.max(0, -grade) * 0.3;
+    if (veh) {                                                                       // the craft's own wheels decide the speed on that slope
+      const v = veh.speed(Math.min(eff, 80));
+      const factor = Math.max(0.02, Math.min(1, v / vmax));
+      return { time: (dKm * 1000) / (vmax * factor), factor: factor, grade: grade, ec: veh.ec(Math.min(eff, 80)) };
+    }
+    const factor = Math.max(0.1, Math.min(1, 1 - (0.9 * eff) / Math.max(1, maxSlope)));
+    return { time: (dKm * 1000) / (vmax * factor), factor: factor, grade: grade };
+  }
+
+  /**
+   * A rover from a craft: the wheels with a motor push with the torque the motor's curve gives at the speed of the rim (kN m over the wheel radius), up to what the
+   * wheel's friction can hold (the friction peak times its share of the weight); the craft is held back by the weight along the slope and a rolling resistance of
+   * 2% of the weight (my assumption: the game has no rolling-resistance number). Returns { ok, top (m/s on the flat), maxSlope (deg the motors can climb at a crawl),
+   * speed(slopeDeg) (m/s), ec(slopeDeg) (charge a second at that speed), wheels, driven, mass, warnings } or { ok: false, reason }.
+   * craft = Craft.parseCraft(...); body = { gm, radius } or a gravity as opts.g (m/s2). opts: rolling (default 0.02), wheelMass (counts the craft as saved).
+   */
+  function vehicle(craft, body, opts) {
+    opts = opts || {};
+    const g = opts.g || (body.gm / (body.radius * body.radius));
+    const rolling = opts.rolling === undefined ? 0.02 : opts.rolling;
+    const wheels = [];
+    for (const p of craft.parts) {
+      const fd = p.db && FD.parts[p.db.id];
+      if (!fd || !fd.wheel) continue;
+      const base = fd.wheel.find((w) => w.kind === 'base'), motor = fd.wheel.find((w) => w.kind === 'motor');
+      if (!base || !base.radius) continue;
+      if (!motor && /LEG/i.test(String(base.type || ''))) continue;
+      wheels.push({ name: p.name, r: base.radius, mu: base.peak || 1.5, motor: motor && motor.torque ? motor : null });
+    }
+    const driven = wheels.filter((w) => w.motor);
+    if (!driven.length) return { ok: false, reason: wheels.length ? 'None of the ' + wheels.length + ' wheel(s) has a motor.' : 'No wheels in this craft.' };
+    const mass = Craft.summarize(craft).mass;                                       // tonnes, as saved (propellant and charge included)
+    const W = mass * g;                                                              // kN
+    const share = W / wheels.length;                                                 // weight carried by each wheel, kN
+    const curveAt = (k, x) => { if (x <= k[0][0]) return k[0][1]; for (let i = 1; i < k.length; i++) if (x <= k[i][0]) return k[i - 1][1] + ((k[i][1] - k[i - 1][1]) * (x - k[i - 1][0])) / (k[i][0] - k[i - 1][0] || 1); return 0; };
+    const vcap = Math.min(...driven.map((w) => w.motor.drive || Infinity));
+    const force = (v, deg) => driven.reduce((a, w) => a + Math.min(curveAt(w.motor.torque, v) / w.r, w.mu * share * Math.cos((deg || 0) * DEG)), 0);   // kN; the wheel presses on the ground with the part of the weight across the slope
+    const need = (deg) => W * (Math.sin(deg * DEG) + rolling * Math.cos(deg * DEG));
+    const speed = (deg) => {
+      const R = need(deg);
+      if (force(0, deg) < R) return 0;
+      let lo = 0, hi = vcap;
+      if (force(hi, deg) >= R) return hi;
+      for (let i = 0; i < 30; i++) { const mid = (lo + hi) / 2; if (force(mid, deg) >= R) lo = mid; else hi = mid; }
+      return lo;
+    };
+    const ec = (deg) => { const v = speed(deg); if (v <= 0) return 0; const F = force(v, deg), R = need(deg); const use = Math.max(0, Math.min(1, R / Math.max(1e-9, F))); return driven.reduce((a, w) => a + (w.motor.ec || 0) * use, 0); };
+    let maxSlope = 0;
+    for (let d = 0; d <= 80; d += 0.5) { if (force(0, d) >= need(d)) maxSlope = d; else break; }
+    const warnings = [];
+    if (wheels.length < 3) warnings.push('Fewer than three wheels: the craft would tip over.');
+    if (driven.length < wheels.length) warnings.push((wheels.length - driven.length) + ' wheel(s) carry weight but have no motor.');
+    return { ok: true, top: speed(0), maxSlope: maxSlope, speed: speed, ec: ec, wheels: wheels.length, driven: driven.length, mass: mass, g: g, force0: force(0, 0), cap: vcap, warnings: warnings };
+  }
+
+  /**
+   * Plan a route. name = body; from / to = { lat, lon }; opts:
+   *   maxSlope (deg, the steepest ground the rover can take; default 20), maxRisk (largest share of a cell allowed to be steeper than that, default 0.5; "safe" mode keeps it lower),
+   *   mode ('fast' | 'safe' | 'short' | 'balanced'), speed (m/s top speed on flat ground, default 8), water (true = a rover that can cross water), ecPerSecond (charge a second while driving, optional).
+   * Returns { ok, error?, path: [{lat, lon, cx, cy, alt, biome, q50, q90, risk}], legs, distanceKm, straightKm, timeS, climbM, descentM, maxQ90, maxRisk, share (of the route within the slope limit),
+   *           biomes, notes } or { ok: false, reason, minSlope } when no chain of cells joins the two points.
+   */
+  function plan(name, from, to, opts) {
+    opts = opts || {};
+    const maxSlope = opts.maxSlope === undefined ? 20 : opts.maxSlope;
+    const veh = opts.vehicle && opts.vehicle.ok ? opts.vehicle : null;
+    const vmax = veh ? Math.max(0.1, veh.top) : opts.speed || 8;
+    const mode = opts.mode || 'fast';
+    const maxRisk = opts.maxRisk === undefined ? (mode === 'safe' ? 0.25 : 0.5) : opts.maxRisk;
+    const f = field(name, maxSlope, opts);
+    if (f.error) return { ok: false, error: f.error };
+    const A = Land.cellAt(from.lat, from.lon), B = Land.cellAt(to.lat, to.lon);
+    const s = A.cy * GW + A.cx, g = B.cy * GW + B.cx;
+    const notes = [];
+    if (f.water[s]) notes.push('The start is on open water.');
+    if (f.water[g]) notes.push('The goal is on open water.');
+    const open = (i) => i === s || i === g || (!f.water[i] && f.risk[i] <= maxRisk);
+    const cellDist = new Map();
+    const dist = (a, b) => { const k = a * N + b; let d = cellDist.get(k); if (d === undefined) { d = Land.distanceKm(name, Land.cellPos(a % GW, (a / GW) | 0), Land.cellPos(b % GW, (b / GW) | 0)); cellDist.set(k, d); } return d; };
+    const cost = (a, b) => {
+      const d = dist(a, b), st = step(f, a, b, d, vmax, maxSlope, veh);
+      const rk = (f.risk[a] + f.risk[b]) / 2;
+      if (mode === 'short') return d;
+      if (mode === 'safe') return d * (1 + 12 * rk * rk + 4 * rk) / st.factor;
+      if (mode === 'balanced') return st.time * (1 + 3 * rk);
+      return st.time;
+    };
+    const best = new Float64Array(N).fill(Infinity), prev = new Int32Array(N).fill(-1);
+    const heap = new Heap();
+    best[s] = 0; heap.push(0, s);
+    while (heap.size) {
+      const [c, u] = heap.pop();
+      if (c > best[u]) continue;
+      if (u === g) break;
+      for (const v of neighbours(u)) {
+        if (!open(v)) continue;
+        const nc = c + cost(u, v);
+        if (nc < best[v]) { best[v] = nc; prev[v] = u; heap.push(nc, v); }
+      }
+    }
+    if (!isFinite(best[g])) return { ok: false, reason: 'No chain of cells joins the two points for a slope limit of ' + maxSlope + '° (at most ' + Math.round(maxRisk * 100) + '% of a cell steeper than that).', minSlope: minSlope(name, A, B, maxRisk, opts) };
+    const cells = [];
+    for (let u = g; u !== -1; u = prev[u]) cells.push(u);
+    cells.reverse();
+    const b = f.body;
+    const path = cells.map((i) => { const p = Land.cellPos(i % GW, (i / GW) | 0); return { cx: i % GW, cy: (i / GW) | 0, lat: p.lat, lon: p.lon, alt: f.alt[i], biome: b.biomes[b.bio[i]], q50: f.q50[i], q90: f.q90[i], risk: f.risk[i] }; });
+    let distanceKm = 0, timeS = 0, climb = 0, descent = 0, ecSum = 0;
+    const legs = [];
+    for (let k = 1; k < cells.length; k++) {
+      const d = dist(cells[k - 1], cells[k]), st = step(f, cells[k - 1], cells[k], d, vmax, maxSlope, veh);
+      distanceKm += d; timeS += st.time; if (veh) ecSum += st.ec * st.time;
+      const dh = f.alt[cells[k]] - f.alt[cells[k - 1]];
+      if (dh > 0) climb += dh; else descent -= dh;
+      legs.push({ km: d, timeS: st.time, grade: st.grade, speed: vmax * st.factor });
+    }
+    const straight = Land.distanceKm(name, from, to);
+    const seen = [];
+    for (const p of path) if (seen.indexOf(p.biome) < 0) seen.push(p.biome);
+    const withinLimit = path.filter((p) => p.risk <= 0.1).length / path.length;
+    if (path.some((p) => p.risk > 0.25)) notes.push('Part of the route crosses cells where more than a quarter of the ground is steeper than ' + maxSlope + '°: drive that stretch by eye.');
+    if (path.length < 4) notes.push('The two points are within a few cells of each other; the grid cannot say much about so short a drive.');
+    return {
+      ok: true, mode: mode, path: path, legs: legs, distanceKm: distanceKm, straightKm: straight, timeS: timeS, climbM: climb, descentM: descent,
+      maxQ90: Math.max(...path.map((p) => p.q90)), maxRisk: Math.max(...path.map((p) => p.risk)), share: withinLimit, biomes: seen,
+      ecTotal: veh ? ecSum : opts.ecPerSecond ? opts.ecPerSecond * timeS : null, vehicle: !!veh, notes: notes, cellKm: b.cellKm,
+    };
+  }
+
+  /** The smallest slope limit (degrees, to a degree) for which the two points are joined by open cells, or null if even 70 degrees does not do it (water, or no height map). */
+  function minSlope(name, A, B, maxRisk, opts) {
+    const s = A.cy * GW + A.cx, g = B.cy * GW + B.cx;
+    const connected = (lim) => {
+      const f = field(name, lim, opts);
+      if (f.error) return false;
+      const open = (i) => i === s || i === g || (!f.water[i] && f.risk[i] <= maxRisk);
+      const seen = new Uint8Array(N), q = [s]; seen[s] = 1;
+      while (q.length) { const u = q.pop(); if (u === g) return true; for (const v of neighbours(u)) if (!seen[v] && open(v)) { seen[v] = 1; q.push(v); } }
+      return false;
+    };
+    if (!connected(70)) return null;
+    let lo = 0, hi = 70;
+    while (hi - lo > 1) { const mid = (lo + hi) >> 1; if (connected(mid)) hi = mid; else lo = mid; }
+    return hi;
+  }
+
+  /** The cells reachable from a point for a slope limit (a flood fill), as a Uint8Array of N flags and a count; shows how far a rover can roam from where it lands. */
+  function reachable(name, from, opts) {
+    opts = opts || {};
+    const maxSlope = opts.maxSlope === undefined ? 20 : opts.maxSlope, maxRisk = opts.maxRisk === undefined ? 0.5 : opts.maxRisk;
+    const f = field(name, maxSlope, opts);
+    if (f.error) return { error: f.error };
+    const A = Land.cellAt(from.lat, from.lon), s = A.cy * GW + A.cx;
+    const seen = new Uint8Array(N), q = [s]; seen[s] = 1;
+    let count = 1;
+    while (q.length) { const u = q.pop(); for (const v of neighbours(u)) if (!seen[v] && !f.water[v] && f.risk[v] <= maxRisk) { seen[v] = 1; count++; q.push(v); } }
+    let area = 0; for (let i = 0; i < N; i++) if (seen[i]) { const cy = (i / GW) | 0; area += f.body.cellKm[0] * f.body.cellKm[1] * Math.cos(((cy + 0.5) / GH) * Math.PI - Math.PI / 2); }
+    return { cells: seen, count: count, areaKm2: area, share: area / (4 * Math.PI * Math.pow(f.body.radius / 1000, 2)) };
+  }
+
+  const bodies = () => Land.bodies().filter((n) => { const b = Land.body(n); return b && b.hasHeight; });
+
+  return { plan: plan, vehicle: vehicle, minSlope: minSlope, reachable: reachable, field: field, bodies: bodies, MODES: MODES };
+});

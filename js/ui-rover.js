@@ -1,0 +1,186 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+/* Rover routes tab: pick a body, a start and a goal (type the coordinates or click the map), set the steepest slope the rover can take and its speed, and see the
+ * fastest, safest, shortest and balanced route over the terrain grid, with the time, the climb, the worst slope and whether any route exists at all.
+ * A rover can also come from a .craft (shared with the Aircraft tab's list): its wheels then set the steepest slope, the speed and the charge a second.
+ * Uses js/rover.js (see its header for what the grid can and cannot tell you). */
+(function () {
+  'use strict';
+
+  const App = window.KSPApp;
+  const Land = window.KSPLanding;
+  const Craft = window.KSPCraft;
+  const Rover = window.KSPRover;
+  const h = App.h;
+
+  const field = (label, el) => h('div', { class: 'field' }, h('label', { text: label }), el);
+  const select = (options, value, onChange, label) => {
+    const s = h('select', { 'aria-label': label || 'choice' }, options.map((o) => h('option', { value: o[0], text: o[1] })));
+    s.value = value;
+    s.addEventListener('change', () => onChange(s.value));
+    return s;
+  };
+  const num = (value, onChange, o) => {
+    const i = h('input', { type: 'number', value: value === null || value === undefined ? '' : String(value), step: 'any', size: (o && o.size) || 6, 'aria-label': (o && o.label) || 'number' });
+    i.addEventListener('change', () => { const v = parseFloat(i.value); onChange(isFinite(v) ? v : null); });
+    return i;
+  };
+  const f1 = (x) => (isFinite(x) ? x.toFixed(1) : '–');
+  const f0 = (x) => (isFinite(x) ? Math.round(x).toLocaleString('en-US') : '–');
+  const hours = (s) => (s < 5400 ? f0(s / 60) + ' min' : s < 172800 ? f1(s / 3600) + ' h' : f1(s / 86400) + ' days');
+  const COLORS = { fast: '#d02a8c', safe: '#1f9d55', short: '#e07b20', balanced: '#1155cc' };
+
+  function build(root) {
+    const out = h('div', {});
+    root.append(out);
+    const S = () => App.state.rover;
+    const changed = () => { App.saveState(); render(); };
+
+    function render() {
+      const s = S();
+      const names = Rover.bodies();
+      if (names.indexOf(s.body) < 0) s.body = names[0];
+      const body = Land.body(s.body);
+      // a rover from a craft file: the wheels decide the speed on each slope, the climbing limit and the charge a second
+      const crafts = App.state.flight.crafts;
+      const entry = s.vehicle === null || s.vehicle === undefined ? null : crafts.find((c) => c.id === s.vehicle) || null;
+      let veh = null;
+      if (entry) { try { veh = Rover.vehicle(Craft.parseCraft(entry.text), App.world.index.get(s.body) || { gm: 6.5138398e10, radius: 200000 }); } catch (e) { veh = { ok: false, reason: 'Could not read that craft: ' + e.message }; } }
+      const slopeLimit = veh && veh.ok ? Math.max(1, Math.min(60, Math.floor((veh.maxSlope * s.share) / 100))) : s.maxSlope;
+      const opts = { maxSlope: slopeLimit, speed: s.speed, ecPerSecond: s.ec || undefined, water: s.water, vehicle: veh && veh.ok ? veh : undefined };
+      const plans = {};
+      for (const m of Object.keys(Rover.MODES)) plans[m] = Rover.plan(s.body, s.from, s.to, Object.assign({ mode: m }, opts));
+      const main = plans[s.mode];
+      const reach = Rover.reachable(s.body, s.from, { maxSlope: slopeLimit, water: s.water });
+
+      // ---- the map -------------------------------------------------------------------------------------------
+      const cv = h('canvas', { width: 720, height: 360, class: 'map-canvas', role: 'img', 'aria-label': 'Map of the body with the rover routes' });
+      const draw = () => {
+        const W = cv.width, H = cv.height, ctx = cv.getContext('2d');
+        const img = ctx.createImageData(W, H);
+        const f = Rover.field(s.body, slopeLimit, { water: s.water });
+        for (let y = 0; y < H; y++) {
+          const lat = 90 - (y + 0.5) / H * 180;
+          for (let x = 0; x < W; x++) {
+            const lon = -180 + (x + 0.5) / W * 360;
+            const c = Land.cellAt(lat, lon), i = c.cy * Land.GW + c.cx;
+            const rgb = body.colors[body.bio[i]];
+            const blocked = f.water[i] || f.risk[i] > 0.5;
+            const lit = blocked ? 0.3 : 1;
+            const o = (y * W + x) * 4;
+            img.data[o] = rgb[0] * lit; img.data[o + 1] = rgb[1] * lit; img.data[o + 2] = rgb[2] * lit; img.data[o + 3] = 255;
+          }
+        }
+        ctx.putImageData(img, 0, 0);
+        const px = (p) => [((p.lon + 180) / 360) * W, ((90 - p.lat) / 180) * H];
+        ctx.lineWidth = 2;
+        for (const m of Object.keys(Rover.MODES)) {
+          const r = plans[m];
+          if (!r.ok) continue;
+          ctx.strokeStyle = COLORS[m]; ctx.lineWidth = m === s.mode ? 3.5 : 1.5; ctx.beginPath();
+          let prevX = null;
+          r.path.forEach((p, k) => { const [x, y] = px(p); if (k === 0 || (prevX !== null && Math.abs(x - prevX) > W / 2)) ctx.moveTo(x, y); else ctx.lineTo(x, y); prevX = x; });
+          ctx.stroke();
+        }
+        const mark = (p, label, col) => { const [x, y] = px(p); ctx.fillStyle = col; ctx.strokeStyle = '#000'; ctx.lineWidth = 1.5; ctx.beginPath(); ctx.arc(x, y, 6, 0, 7); ctx.fill(); ctx.stroke(); ctx.fillStyle = '#fff'; ctx.font = 'bold 11px sans-serif'; ctx.fillText(label, x - 3, y + 4); };
+        mark(s.from, 'A', '#1155cc'); mark(s.to, 'B', '#c0392b');
+      };
+      cv.onclick = (e) => {
+        const r = cv.getBoundingClientRect();
+        const lon = -180 + ((e.clientX - r.left) / r.width) * 360, lat = 90 - ((e.clientY - r.top) / r.height) * 180;
+        const p = { lat: Math.round(lat * 100) / 100, lon: Math.round(lon * 100) / 100 };
+        if (s.pick === 'to') s.to = p; else s.from = p;
+        changed();
+      };
+
+      const point = (label, p, key) => h('div', { class: 'row' },
+        field(label + ' latitude °', num(p.lat, (v) => { p.lat = Math.max(-90, Math.min(90, v === null ? 0 : v)); changed(); }, { size: 8, label: label + ' latitude' })),
+        field(label + ' longitude °', num(p.lon, (v) => { p.lon = Math.max(-180, Math.min(180, v === null ? 0 : v)); changed(); }, { size: 8, label: label + ' longitude' })),
+        h('label', { class: 'check' }, h('input', { type: 'radio', name: 'rover-pick', checked: s.pick === key, onchange: () => { s.pick = key; App.saveState(); } }), ' click the map to set ' + label));
+
+      const file = h('input', { type: 'file', multiple: true, accept: '.craft', 'aria-label': 'KSP craft file for the rover', class: 'visually-hidden' });
+      file.addEventListener('change', () => {
+        const jobs = Array.from(file.files).filter((f) => /\.craft$/i.test(f.name)).map((f) => f.text().then((t) => ({ name: f.name.replace(/\.craft$/i, ''), text: t })));
+        Promise.all(jobs).then((list) => {
+          for (const j of list) {
+            const c = Craft.parseCraft(j.text);
+            if (!c.parts.length) continue;
+            const F = App.state.flight;
+            F.crafts.push({ id: F.nextId++, name: c.name && !/^#autoLOC/.test(c.name) ? c.name : j.name, text: j.text, flipUp: false });
+            if (F.crafts.length > 8) F.crafts = F.crafts.slice(-8);
+            s.vehicle = F.crafts[F.crafts.length - 1].id;
+          }
+          changed();
+        });
+        file.value = '';
+      });
+      const vehBox = [
+        h('div', { class: 'row' },
+          field('Rover', select([['', 'Set the slope and speed by hand']].concat(crafts.map((c) => [String(c.id), c.name])), entry ? String(entry.id) : '', (v) => { s.vehicle = v === '' ? null : +v; changed(); }, 'Rover craft')),
+          h('button', { class: 'btn', type: 'button', onclick: () => file.click() }, 'Import .craft…'), file,
+          veh && veh.ok ? field('Use this share of its climbing limit %', num(s.share, (v) => { s.share = Math.max(10, Math.min(100, v === null ? 70 : v)); changed(); }, { size: 4, label: 'climb share' })) : null),
+        veh && !veh.ok ? h('div', { class: 'status bad', text: veh.reason }) : null,
+        veh && veh.ok ? h('div', { class: 'scroll' }, h('table', {}, h('tbody', {}, [
+          ['Craft', f1(veh.mass) + ' t, ' + veh.wheels + ' wheels (' + veh.driven + ' with a motor), gravity ' + f1(veh.g) + ' m/s² on ' + s.body],
+          ['Top speed on the flat', f1(veh.top) + ' m/s (the motors\' torque falls to nothing near it)'],
+          ['Steepest climb at a crawl', f0(veh.maxSlope) + '°' + (veh.maxSlope >= 60 ? ' or more: friction and the cliffs decide, not the motors' : '') + ', so the route plans for ' + slopeLimit + '°'],
+          ['Speed on 10° / 20° / 30° ground', f1(veh.speed(10)) + ' / ' + f1(veh.speed(20)) + ' / ' + f1(veh.speed(30)) + ' m/s'],
+          ['Charge while driving flat out', f1(veh.ec(0)) + ' per second; on 20°: ' + f1(veh.ec(20)) + ' per second'],
+          veh.warnings.length ? ['Warnings', veh.warnings.join(' ')] : null,
+        ].filter(Boolean).map((r) => h('tr', {}, h('th', { text: r[0] }), h('td', { text: r[1] })))))) : null,
+      ].filter(Boolean);
+
+      const rows = Object.keys(Rover.MODES).map((m) => {
+        const r = plans[m];
+        return h('tr', { class: m === s.mode ? 'sel' : '' },
+          h('td', {}, h('input', { type: 'radio', name: 'rover-mode', checked: m === s.mode, 'aria-label': 'Show ' + Rover.MODES[m], onchange: () => { s.mode = m; changed(); } })),
+          h('td', {}, h('span', { style: 'color:' + COLORS[m] + ';font-weight:bold', text: '■ ' }), Rover.MODES[m]),
+          r.ok ? [f0(r.distanceKm) + ' km', hours(r.timeS), f0(r.climbM) + ' m', f0(r.maxQ90) + '°', Math.round(r.maxRisk * 100) + '%'].map((t) => h('td', { text: t })) : [h('td', { colspan: 5, text: 'no route' })]);
+      });
+
+      const parts = [
+        h('div', { class: 'card' }, h('h3', {}, 'Rover routes'),
+          h('p', { class: 'hint' }, 'Plans a corridor over the game\'s own height map, cell by cell (a cell is about ' + f0(body.cellKm[0]) + ' km across at the equator on ' + s.body + '). It cannot see craters, boulders or gullies smaller than a cell: use the route to choose where to go, and your eyes for the last stretch.'),
+          h('div', { class: 'row' },
+            field('Body', select(names.map((n) => [n, n]), s.body, (v) => { s.body = v; changed(); }, 'Body')),
+            veh && veh.ok ? null : field('Steepest slope the rover can take °', num(s.maxSlope, (v) => { s.maxSlope = Math.max(1, Math.min(60, v === null ? 20 : v)); changed(); }, { size: 4, label: 'max slope' })),
+            veh && veh.ok ? null : field('Top speed m/s', num(s.speed, (v) => { s.speed = Math.max(0.5, v === null ? 8 : v); changed(); }, { size: 4, label: 'speed' })),
+            veh && veh.ok ? null : field('Charge a second while driving', num(s.ec, (v) => { s.ec = Math.max(0, v || 0); changed(); }, { size: 4, label: 'charge per second' })),
+            Land.OCEAN.indexOf(s.body) >= 0 ? h('label', { class: 'check' }, h('input', { type: 'checkbox', checked: s.water, onchange: (e) => { s.water = e.target.checked; changed(); } }), ' the rover can cross water') : null),
+          vehBox,
+          point('Start (A)', s.from, 'from'), point('Goal (B)', s.to, 'to'),
+          cv,
+          h('p', { class: 'hint' }, 'Darkened cells: more than half of the ground is steeper than ' + slopeLimit + '° (or open water). Bold line: the route chosen below.')),
+        h('div', { class: 'card' }, h('h3', {}, 'Routes from A to B'),
+          h('p', {}, 'Straight line ' + f0(Land.distanceKm(s.body, s.from, s.to)) + ' km. ' + (reach.error ? reach.error : 'From A a rover with this slope limit can reach ' + Math.round(reach.share * 100) + '% of the surface.')),
+          h('div', { class: 'scroll' }, h('table', {}, h('thead', {}, h('tr', {}, ['', 'Route', 'Distance', 'Time', 'Climb', 'Worst 90th-percentile slope', 'Most ground over the limit in a cell'].map((t) => h('th', { text: t })))), h('tbody', {}, rows))),
+          h('p', { class: 'hint' }, 'Fastest: least driving time (slower on steep ground). Safest: keeps away from cells with steep ground even if it is longer. Shortest: fewest kilometres. Balanced: time with a penalty for risky cells. With a rover from a craft, the time and the charge come from its wheels (torque curve, radius, friction, weight) and a 2% rolling resistance that is this tool\'s assumption; with the numbers set by hand the slowing on slopes is this tool\'s own rule, not the game\'s.')),
+      ];
+      if (main && main.ok) {
+        const wp = main.path.map((p, k) => h('tr', {}, h('td', { text: String(k + 1) }), h('td', { text: f1(p.lat) + ', ' + f1(p.lon) }), h('td', { text: f0(p.alt) + ' m' }), h('td', { text: p.biome }), h('td', { text: f0(p.q50) + '° / ' + f0(p.q90) + '°' }), h('td', { text: Math.round(p.risk * 100) + '%' })));
+        const text = Rover.MODES[main.mode] + ' route on ' + s.body + ', slope limit ' + slopeLimit + ' deg, ' + f0(main.distanceKm) + ' km, ' + hours(main.timeS) + '\n' + main.path.map((p, k) => (k + 1) + '. lat ' + p.lat.toFixed(2) + ' lon ' + p.lon.toFixed(2) + ' alt ' + Math.round(p.alt) + ' m ' + p.biome).join('\n');
+        parts.push(h('div', { class: 'card' }, h('h3', {}, Rover.MODES[main.mode] + ' route'),
+          h('div', { class: 'scroll' }, h('table', {}, h('tbody', {}, [
+            ['Distance', f0(main.distanceKm) + ' km along ' + main.path.length + ' cells (' + f1(main.distanceKm / Math.max(1, main.straightKm)) + '× the straight line)'],
+            ['Driving time', hours(main.timeS) + (veh && veh.ok ? ' with the wheels of ' + entry.name + ' (' + f1(veh.top) + ' m/s on the flat, slower on slopes)' : ' at ' + s.speed + ' m/s on the flat')],
+            ['Climb / descent', f0(main.climbM) + ' m up, ' + f0(main.descentM) + ' m down (between cell averages)'],
+            ['Slope', 'worst cell: 90th percentile ' + f0(main.maxQ90) + '°; ' + Math.round(main.share * 100) + '% of the cells have at most a tenth of their ground over the limit'],
+            ['Biomes crossed', main.biomes.join(', ')],
+            main.ecTotal !== null && main.ecTotal !== undefined ? ['Charge for the drive', f0(main.ecTotal) + (veh && veh.ok ? ' (from the motors\' rates and the load on each slope)' : ' (at ' + s.ec + '/s)')] : null,
+            main.notes.length ? ['Notes', main.notes.join(' ')] : null,
+          ].filter(Boolean).map((r) => h('tr', {}, h('th', { text: r[0] }), h('td', { text: r[1] })))))),
+          h('div', { class: 'scroll' }, h('table', {}, h('thead', {}, h('tr', {}, ['#', 'Latitude, longitude', 'Height', 'Biome', 'Slope median / 90th', 'Over the limit'].map((t) => h('th', { text: t })))), h('tbody', {}, wp))),
+          h('button', { class: 'btn ghost', type: 'button', onclick: () => { if (navigator.clipboard) navigator.clipboard.writeText(text); } }, 'Copy the waypoints')));
+      } else if (main) {
+        parts.push(h('div', { class: 'card' }, h('h3', {}, 'No route'),
+          h('p', { class: 'status bad', text: main.error || main.reason }),
+          main.minSlope ? h('p', { text: 'A rover that can take about ' + main.minSlope + '° would get across (a safe route needs more). Raise the limit above, or move the goal.' }) : (main.error ? null : h('p', { text: 'Even a 70° limit does not join them: open water in between. Try a rover that can cross water, or choose a point on the same landmass.' }))));
+      }
+      out.replaceChildren(...parts);
+      draw();
+    }
+    render();
+    return { update: render };
+  }
+
+  App.registerTab('rover', 'Rover routes', build, 'antennas');
+})();

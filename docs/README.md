@@ -17,6 +17,8 @@ career saves.
 | [Network planner](network.md) | see who can reach whom over time, find single points of failure, compare ground-station sets (Making History included) |
 | [Network plan](netplan.md) | list your stations, labs, bases, mines, rovers and aircraft; get a staged relay network that fits what your career has unlocked, with placement advice and what it costs |
 | [Energy planning](energy.md) | find the sunlight a vessel or base gets over the year (distance, eclipses, night) and the solar panels, RTGs, fuel cells and batteries that carry its loads |
+| [Aircraft](flight.md) | work out how a plane, spaceplane or helicopter flies from its `.craft` file: trim, speeds, ceiling, take-off, range, hover, on any world with air |
+| [Rover routes](rover.md) | plan travel over land on a body: where a rover can go for a slope limit, the fastest, safest and shortest routes, time and climb |
 | [Reentry and plasma blackout](reentry.md) | find when and where a landing loses signal, and how fast you can come in without losing it |
 | [Launch windows and manoeuvres](launch-windows.md) | find when to leave for another planet or moon and put the burn on a vessel |
 | [Career](career.md) | plan money, science and reputation over time, facility upgrades and the tech tree from your save |

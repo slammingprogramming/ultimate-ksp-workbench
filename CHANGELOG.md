@@ -2,6 +2,27 @@
 
 All notable changes to KSP CommNet Workbench. Versions follow [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Added
+- **Aircraft tab:** import a `.craft` and get level flight (angle of attack, pitch-surface trim, lift and drag, thrust needed against available, pitch stability),
+  an altitude envelope with the service ceiling, take-off run, range and endurance, hover for craft with vertical rotors (blade pitch, motor torque and charge),
+  and a comparison on every world with air. Lift, drag cubes, jet thrust and intake curves, blade forces and the atmosphere are the game's own, read from its code and
+  `Physics.cfg` / `PartDatabase.cfg` (new `scripts/build-flight-data.js` writes `js/flight-data.js`). Not yet compared with flights in the game.
+- **Ascent to orbit** (Aircraft tab, `js/flightsim.js`): a time-domain two-dimensional flight from the runway or the pad with the same aerodynamics, thrust, intakes and
+  fuel pools: dynamic-pressure-held climb, air to closed-cycle switch for multi-mode engines, coast and circularising burn, chart of altitude and speed, and a search over
+  five dynamic-pressure limits. No staging, roll or yaw; the trim is assumed.
+- **Propellers:** a best-pitch mode (a pilot working the blade pitch) next to the saved pitch; `rpmLimit` caps the rotor speed and `servoMotorLimit` its torque.
+- **Staging** in the ascent: stage numbers, decouplers, tanks drained through the reachable parts with the game's priority, engines that run dry, a craft rebuilt after each drop; the stage table and events in the result. A craft with no engine is told so.
+- **Entry from orbit** and **approach and landing** cards (peak g, dynamic pressure, heating comparison; stall, approach, glide, roll-out), **sideways stability and control** (weathercock, dihedral, control power, inertia, crosswind), **forward flight on rotors** (collective and tilt per speed), electric endurance, a warning for craft saved upright in the SPH.
+- **Rover from a craft** (Rover routes tab): wheel torque curves, radius, friction and weight give the top speed, the steepest climb, the speed on each slope and the charge; the route planner uses them. `scripts/build-flight-data.js` now reads the wheel motors' torque curves and friction.
+- **Rover routes** (new tab, `js/rover.js`): fastest, safest, shortest and balanced routes over the terrain grid for a slope limit and speed, reachable share of the surface, time, climb,
+  biomes crossed, waypoints to copy, and the smallest slope that connects two points when none does.
+
+### Fixed
+- `rover.js` was loaded twice by `index.html` (and before the data it needs); it is now loaded once, after `flight-data.js`.
+- Craft files in the older format (attachment ids without trailing fields) were not read as attached, so stacked parts counted their covered faces for drag.
+
 ## [1.7.0] - 2026-11-23
 
 ### Added

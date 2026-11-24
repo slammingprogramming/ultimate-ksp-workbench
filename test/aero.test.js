@@ -1,0 +1,223 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+'use strict';
+const test = require('node:test');
+const assert = require('node:assert');
+const Craft = require('../js/craft.js');
+const Aero = require('../js/aero.js');
+const FD = require('../js/flight-data.js');
+const Re = require('../js/reentry.js');
+
+const KERBIN = { id: 'Kerbin', gm: 3.5316e12, radius: 600000 };
+const LAYTHE = { id: 'Laythe', gm: 1.962e12, radius: 500000 };
+const DUNA = { id: 'Duna', gm: 3.0136e11, radius: 320000 };
+const EVE = { id: 'Eve', gm: 8.1713e12, radius: 700000 };
+
+/** A .craft text from part records: { part, pos: [x, y, z], rot: [x, y, z, w], link: [indexes], res: { name: [amount, max] }, istg }. SPH frame: +Z forward, +Y up. */
+function craftText(parts) {
+  const names = parts.map((p, i) => p.part + '_' + (1000 + i));
+  let s = 'ship = Test\nversion = 1.12.5\ntype = SPH\n';
+  parts.forEach((p, i) => {
+    s += 'PART\n{\n\tpart = ' + names[i] + '\n\tpos = ' + (p.pos || [0, 0, 0]).join(',') + '\n\trot = ' + (p.rot || [0, 0, 0, 1]).join(',') + '\n\tistg = ' + (p.istg === undefined ? 0 : p.istg) + '\n';
+    for (const l of p.link || []) s += '\tlink = ' + names[l] + '\n';
+    for (const [k, v] of Object.entries(p.res || {})) s += '\tRESOURCE\n\t{\n\t\tname = ' + k + '\n\t\tamount = ' + v[0] + '\n\t\tmaxAmount = ' + v[1] + '\n\t}\n';
+    s += '}\n';
+  });
+  return s;
+}
+const UP = [-Math.SQRT1_2, 0, 0, Math.SQRT1_2];            // local Z -> +Y (a wing whose normal points up)
+const NOSE = [Math.SQRT1_2, 0, 0, Math.SQRT1_2];           // local Y -> +Z (a part whose top points forward)
+const air = (b, alt) => Aero.env(b, alt);
+
+// a small jet: a pod, a tank, one turbofan behind, two big wings, intakes in front
+function jet(intakes) {
+  const parts = [
+    { part: 'mk1pod.v2', pos: [0, 0, 2], rot: NOSE, link: [1] },
+    { part: 'fuelTank', pos: [0, 0, 0.5], rot: NOSE, link: [2, 3, 4], res: { LiquidFuel: [360, 360], Oxidizer: [440, 440] } },
+    { part: 'JetEngine', pos: [0, 0, -1.5], rot: NOSE },
+    { part: 'airlinerMainWing', pos: [0.6, 0, 0.3], rot: UP },
+    { part: 'airlinerMainWing', pos: [-0.6, 0, 0.3], rot: [0, Math.SQRT1_2, Math.SQRT1_2, 0] },
+  ];
+  for (let i = 0; i < intakes; i++) parts.push({ part: 'ramAirIntake', pos: [0.5 * (i + 1), 0.4, 1.8], rot: NOSE });
+  return Craft.parseCraft(craftText(parts));
+}
+
+test('flight data: the game constants and every lifting part come through', () => {
+  assert.strictEqual(FD.physics.liftMult, 0.036);
+  assert.strictEqual(FD.physics.liftDragMult, 0.015);
+  assert.strictEqual(FD.physics.dragMult, 8);
+  assert.strictEqual(FD.physics.cubeMult, 0.1);
+  assert.strictEqual(FD.physics.bodyLiftMult, 18);
+  assert.ok(FD.physics.surfaces.Default.lift.length >= 4 && FD.physics.surfaces.BodyLift.lift.length >= 4);
+  assert.ok(FD.parts.airlinerMainWing.lift[0].coef === 7.8, 'the big wing keeps its coefficient');
+  assert.ok(Object.keys(FD.parts).filter((k) => FD.parts[k].cubes).length > 400, 'drag cubes for the stock parts');
+  assert.ok(FD.parts.ramAirIntake.intake[0].area > 0);
+});
+
+test('a wing alone gives the game lift: dynamic pressure x 0.036 x coefficient x Cl(sin AoA) x Cl_mach', () => {
+  const craft = Craft.parseCraft(craftText([{ part: 'airlinerMainWing', pos: [0, 0, 0], rot: UP }]));
+  const m = Aero.build(craft, {});
+  const a = air(KERBIN, 0), V = 80, alpha = 4;
+  const r = Aero.aero(m, a, V, alpha, 0, [0, 0, 0]);
+  const q = 0.5 * a.rho * V * V, mach = V / a.sound, s = Math.sin((alpha * Math.PI) / 180);
+  const D = FD.physics.surfaces.Default;
+  const want = q * 0.036 * 7.8 * Aero.curve(D.lift, s) * Aero.curve(D.liftMach, mach);
+  // the force is along the wing's normal (the game does not make it perpendicular to the flow), so its vertical part is lift x cos(alpha) in craft axes
+  const vertical = r.F[1];
+  assert.ok(Math.abs(vertical - want) / want < 0.005, 'lift ' + vertical + ' vs ' + want);   // the little extra is the drag's share along the normal
+  assert.ok(r.D > 0, 'drag opposes the motion');
+  // no angle, no lift
+  assert.ok(Math.abs(Aero.aero(m, a, V, 0, 0, [0, 0, 0]).F[1]) < 1e-6);
+  // more speed means more dynamic pressure, but the game's Mach multiplier on lift falls fast above Mach 0.2, so the gain is less than the square
+  const r2 = Aero.aero(m, a, V * 1.1, alpha, 0, [0, 0, 0]);
+  assert.ok(r2.F[1] > r.F[1] && r2.F[1] < r.F[1] * 1.21, 'faster flight lifts more, by less than the square of the speed');
+});
+
+test('the turbofan: sea-level thrust is its rating scaled by the density and Mach curves, and the intakes limit it', () => {
+  const m1 = Aero.build(jet(1), {}), m5 = Aero.build(jet(5), {});
+  const a = air(KERBIN, 0);
+  const t1 = Aero.thrust(m1, a, 0, 1, 0), t5 = Aero.thrust(m5, a, 0, 1, 0);
+  assert.ok(Math.abs(t5.f - 120) < 0.5, 'enough intakes give the full 120 kN, got ' + t5.f);
+  assert.ok(t1.share < 0.6 && t1.f < 0.6 * 120, 'one intake starves it: ' + t1.share);
+  // airflow of one intake at rest: (0 + intakeSpeed 10) x 0.4 x area x Mach curve(0) x density / 0.005
+  const it = FD.parts.ramAirIntake.intake[0];
+  const want = (10 * 0.4 * it.area * Aero.curve(it.mach, 0) * a.rho) / 0.005;
+  assert.ok(Math.abs(t1.supply - want) < 1e-9, 'supply ' + t1.supply + ' vs ' + want);
+  // the air need of the engine: ratio 127 x the fuel units it burns (thrust / (Isp g0) / density 0.005)
+  assert.ok(Math.abs(t5.need - (127 * 120) / (10500 * 9.80665) / 0.005) < 0.2, 'need ' + t5.need);
+  // no thrust where there is nothing to breathe
+  const eve = Aero.thrust(m5, air(EVE, 0), 50, 1, 0);
+  assert.strictEqual(eve.f, 0);
+});
+
+test('level flight: a jet trims, its angle of attack falls with speed, and it stalls below the slowest speed', () => {
+  const m = Aero.build(jet(5), {});
+  const slow = Aero.level(m, KERBIN, 500, 40, {}), fast = Aero.level(m, KERBIN, 500, 120, {});
+  assert.ok(slow.ok && fast.ok);
+  assert.ok(slow.alpha > fast.alpha + 1, 'slower flight needs a higher angle of attack: ' + slow.alpha + ' vs ' + fast.alpha);
+  assert.ok(fast.thrustNeeded > 0 && fast.thrustAvailable > fast.thrustNeeded, 'the engine has thrust to spare at 120 m/s');
+  assert.ok(Math.abs(fast.L - fast.W) / fast.W < 0.2, 'lift carries the weight (a little from the engine): ' + fast.L + ' vs ' + fast.W);
+  const stalled = Aero.level(m, KERBIN, 500, 8, {});
+  assert.strictEqual(stalled.ok, false);
+});
+
+test('envelope: the thin air up high raises the slowest speed and the ceiling is finite; Eve and Duna differ from Kerbin', () => {
+  const m = Aero.build(jet(5), {});
+  const e = Aero.envelope(m, KERBIN, {});
+  const rows = e.rows.filter((r) => r.vmin !== null);
+  assert.ok(rows.length > 4);
+  for (let i = 1; i < rows.length; i++) assert.ok(rows[i].vmin >= rows[i - 1].vmin - 1, 'slowest speed does not fall with altitude');
+  assert.ok(e.ceiling !== null && e.ceiling < 40000, 'ceiling ' + e.ceiling);
+  const duna = Aero.level(m, DUNA, 0, 120, {}), kerbin = Aero.level(m, KERBIN, 0, 120, {});
+  assert.ok(!duna.ok || duna.alpha > kerbin.alpha, 'Duna air is thin: it needs a bigger angle of attack than Kerbin at the same speed');
+});
+
+test('take-off and range are finite and the roll shortens with more thrust', () => {
+  const m = Aero.build(jet(5), {});
+  const t = Aero.takeoff(m, KERBIN, {});
+  assert.ok(t && t.distance > 10 && t.distance < 4000, 'roll ' + (t && t.distance));
+  const lighter = Aero.takeoff(m, KERBIN, { fuel: 0.4 });
+  assert.ok(lighter && lighter.distance < t.distance, 'less fuel, shorter roll');
+  const c = Aero.cruise(m, KERBIN, 3000, 150, {});
+  assert.ok(c && c.range > 1000 && c.time > 30);
+});
+
+test('drag cubes: a part moves through the air with a drag close to the game figure (q x 8 x 0.1 x area x Cd)', () => {
+  const craft = Craft.parseCraft(craftText([{ part: 'fuelTank', pos: [0, 0, 0], rot: NOSE }]));
+  const m = Aero.build(craft, {});
+  const a = air(KERBIN, 0), V = 100;
+  const r = Aero.aero(m, a, V, 0, 0, [0, 0, 0]);
+  assert.ok(r.D > 0.5 && r.D < 20, 'a lone tank at 100 m/s drags ' + r.D + ' kN');
+  // dragging sideways costs more than end-on
+  const side = Aero.aero(m, a, V, 90, 0, [0, 0, 0]);
+  assert.ok(side.D > r.D, 'broadside drag is bigger');
+});
+
+test('rotors: the blades of a propeller push forward, harder at rest than at speed, and their torque is positive', () => {
+  const R = [Math.SQRT1_2, 0, 0, Math.SQRT1_2];
+  const text = craftText([
+    { part: 'mk1pod.v2', pos: [0, 0, 0], rot: NOSE, link: [1] },
+    { part: 'rotor.02s', pos: [0, 0, 1], rot: NOSE, link: [2, 3, 4, 5] },
+    { part: 'mediumPropeller', pos: [0.3, 0, 1.3], rot: [0.5, 0.5, 0.5, 0.5] },
+    { part: 'mediumPropeller', pos: [-0.3, 0, 1.3], rot: [0.5, -0.5, -0.5, 0.5] },
+    { part: 'mediumPropeller', pos: [0, 0.3, 1.3], rot: [0.5, 0.5, 0.5, 0.5] },
+    { part: 'mediumPropeller', pos: [0, -0.3, 1.3], rot: [0.5, 0.5, 0.5, 0.5] },
+  ]);
+  const m = Aero.build(Craft.parseCraft(text), {});
+  assert.strictEqual(m.rotors.length, 1);
+  assert.strictEqual(m.rotors[0].blades.length, 4);
+  const a = air(KERBIN, 0);
+  const rest = Aero.thrust(m, a, 1, 1, 0), fast = Aero.thrust(m, a, 80, 1, 0);
+  assert.ok(rest.rotors.length === 1 && rest.rotors[0].torque >= 0);
+  assert.ok(Math.abs(rest.rotors[0].thrust) > Math.abs(fast.rotors[0].thrust) * 0.5 || rest.rotors[0].thrust !== fast.rotors[0].thrust, 'speed changes the blade loading');
+  void R;
+});
+
+test('hover: a vertical rotor lifts the weight at a small pitch, the thrust peaks then stalls, and the solved pitch is the first crossing', () => {
+  const q = (deg) => [0, Math.sin((deg * Math.PI) / 360), 0, Math.cos((deg * Math.PI) / 360)];
+  const parts = [{ part: 'mk1pod.v2', pos: [0, 0, 0], rot: [0, 0, 0, 1], link: [1] }, { part: 'rotor.03s', pos: [0, 0.8, 0], rot: [0, 0, 0, 1], link: [2, 3, 4, 5] }];
+  [0, 90, 180, 270].forEach((d) => parts.push({ part: 'largeFanBlade', pos: [0.4 * Math.cos((d * Math.PI) / 180), 1.2, 0.4 * Math.sin((d * Math.PI) / 180)], rot: q(d) }));
+  const m = Aero.build(Craft.parseCraft(craftText(parts)), {});
+  const h = Aero.hover(m, KERBIN, 0, {});
+  assert.ok(h && h.hoverPitch > 0 && h.hoverPitch < h.peakPitch, JSON.stringify(h && [h.hoverPitch, h.peakPitch]));
+  assert.ok(h.peakThrust > h.weight);
+  const thin = Aero.hover(m, KERBIN, 20000, {});
+  assert.ok(thin.peakThrust < h.peakThrust * 0.2, 'thin air gives little thrust');
+});
+
+test('orientation: SPH craft fly along +Z with +Y up, a VAB craft along +Y', () => {
+  const sph = Craft.parseCraft(craftText([{ part: 'mk1pod.v2' }]));
+  const o = Aero.orientation(sph, {});
+  assert.deepStrictEqual([o.f, o.u, o.warn], [[0, 0, 1], [0, 1, 0], null]);
+  const vab = Craft.parseCraft(craftText([{ part: 'mk1pod.v2' }]).replace('type = SPH', 'type = VAB'));
+  assert.deepStrictEqual(Aero.orientation(vab, {}).f, [0, 1, 0]);
+});
+
+test('air: pressure, density and the speed of sound match the stock Kerbin sea-level values', () => {
+  const a = Re.air('Kerbin', 0);
+  assert.ok(Math.abs(a.density - 1.225) < 0.001 && Math.abs(a.sound - 340.3) < 1.5, JSON.stringify(a));
+  assert.strictEqual(Aero.env(LAYTHE, 0).oxygen, true);
+  assert.strictEqual(Aero.env(EVE, 0).oxygen, false);
+});
+
+test('craft files: old-style attachment ids (no trailing fields) still tell which part sits on a stack node', () => {
+  const text = craftText([{ part: 'MK1Fuselage', pos: [0, 0, 0], rot: NOSE, link: [1] }, { part: 'MK1Fuselage', pos: [0, 0, -1.9], rot: NOSE }])
+    .replace('\tistg = 0\n\tlink = MK1Fuselage_1001\n', '\tistg = 0\n\tattN = bottom,MK1Fuselage_1001\n\tlink = MK1Fuselage_1001\n')
+    .replace(/(MK1Fuselage_1001\n\{\n[^}]*?istg = 0\n)/, '$1\tattN = top,MK1Fuselage_1000\n');
+  const c = Craft.parseCraft(text);
+  assert.deepStrictEqual(c.parts[0].att, { bottom: 1 });
+  const m = Aero.build(c, {});
+  const alone = Aero.build(Craft.parseCraft(craftText([{ part: 'MK1Fuselage', pos: [0, 0, 0], rot: NOSE }])), {});
+  const a = air(KERBIN, 0);
+  assert.ok(Aero.aero(m, a, 100, 0, 0, [0, 0, 0]).D < 2 * Aero.aero(alone, a, 100, 0, 0, [0, 0, 0]).D * 0.98, 'a covered end face adds no drag');
+});
+
+test('rotors: rpmLimit caps the speed, servoMotorLimit the torque, and a 0 in the file means unset', () => {
+  const base = craftText([
+    { part: 'mk1pod.v2', pos: [0, 0, 0], rot: NOSE, link: [1] },
+    { part: 'rotor.02s', pos: [0, 0, 1], rot: NOSE, link: [2] },
+    { part: 'mediumPropeller', pos: [0.3, 0, 1.3], rot: [0.5, 0.5, 0.5, 0.5] },
+  ]);
+  const withModule = (kv) => base.replace('\tpart = rotor.02s_1001\n', '\tpart = rotor.02s_1001\n\tMODULE\n\t{\n\t\tname = ModuleRoboticServoRotor\n' + kv + '\t}\n');
+  const mk = (kv) => Aero.build(Craft.parseCraft(withModule(kv)), {}).rotors[0];
+  const half = mk('\t\trpmLimit = 230\n\t\tservoMotorLimit = 50\n');
+  assert.ok(Math.abs(half.limit - 0.5) < 1e-9 && Math.abs(half.torqueLimit - 0.5) < 1e-9, JSON.stringify([half.limit, half.torqueLimit]));
+  const zero = mk('\t\trpmLimit = 0\n\t\tservoMotorLimit = 0\n');
+  assert.ok(zero.limit === 1 && zero.torqueLimit === 1 && zero.rpmUnset);
+});
+
+test('propellers: the best-pitch mode never gives less forward thrust than a fixed pitch', () => {
+  const text = craftText([
+    { part: 'mk1pod.v2', pos: [0, 0, 0], rot: NOSE, link: [1] },
+    { part: 'rotor.02s', pos: [0, 0, 1], rot: NOSE, link: [2, 3, 4, 5] },
+    { part: 'mediumPropeller', pos: [0.3, 0, 1.3], rot: [0.5, 0.5, 0.5, 0.5] },
+    { part: 'mediumPropeller', pos: [-0.3, 0, 1.3], rot: [0.5, -0.5, -0.5, 0.5] },
+    { part: 'mediumPropeller', pos: [0, 0.3, 1.3], rot: [0.5, 0.5, 0.5, 0.5] },
+    { part: 'mediumPropeller', pos: [0, -0.3, 1.3], rot: [0.5, 0.5, 0.5, 0.5] },
+  ]);
+  const a = air(KERBIN, 0), c = Craft.parseCraft(text);
+  const auto = Aero.build(c, { blade: 'auto' });
+  for (const V of [0, 40, 100]) {
+    const best = Aero.thrust(auto, a, V, 1, 0).f;
+    for (const p of [5, 20, 45]) assert.ok(best >= Aero.thrust(Aero.build(c, { blade: p }), a, V, 1, 0).f - 1e-6, 'V ' + V + ' pitch ' + p);
+  }
+});

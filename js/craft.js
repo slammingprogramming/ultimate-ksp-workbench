@@ -29,6 +29,7 @@
 
   const val = (node, key) => { const v = node.vals.find((p) => p[0] === key); return v ? v[1] : undefined; };
   const num = (v, d) => { const n = parseFloat(v); return isFinite(n) ? n : d; };
+  const vec = (v, d) => { const a = String(v === undefined ? '' : v).split(',').map(parseFloat); return a.length >= (d ? d.length : 3) && a.every((x) => isFinite(x)) ? a : (d || [0, 0, 0]); };
 
   /** Cost of one part's own (empty) structure: the cfg price covers a full tank, so the contents are taken out. */
   function dryCost(p) {
@@ -64,6 +65,8 @@
       return {
         pid: val(n, 'persistentId'), tpers: pd ? val(pd, 'tpersID') : undefined, sepI: num(val(n, 'sepI'), -1), resPri: num(val(n, 'resPri'), 0),
         name: name, istg: num(val(n, 'istg'), -1), dstg: num(val(n, 'dstg'), -1), res: res, thrust: thrust,
+        pos: vec(val(n, 'pos')), rot: vec(val(n, 'rot'), [0, 0, 0, 1]),   // position (m) and rotation (quaternion x, y, z, w) in the craft's own frame
+        extra: n.children.filter((c) => c.name === 'MODULE').map((m) => m.vals.reduce((o, v) => { if (!(v[0] in o)) o[v[0]] = v[1]; return o; }, {})),
         modCost: num(val(n, 'modCost'), 0), modMass: num(val(n, 'modMass'), 0),
         links: n.vals.filter((p) => p[0] === 'link').map((p) => index[p[1]]).filter((x) => x !== undefined),
         sym: n.vals.filter((p) => p[0] === 'sym').map((p) => index[p[1]]).filter((x) => x !== undefined),
@@ -95,7 +98,7 @@
         if (c < 0) continue;
         const rest = a.slice(c + 1);
         let best = null;
-        for (const id of ids) if (id && rest.startsWith(id + '_') && (!best || id.length > best.length)) best = id;
+        for (const id of ids) if (id && (rest === id || rest.startsWith(id + '_')) && (!best || id.length > best.length)) best = id;
         if (best) p.att[a.slice(0, c).trim()] = index[best];
       }
     });
