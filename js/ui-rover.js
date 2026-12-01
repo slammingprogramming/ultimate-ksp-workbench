@@ -125,6 +125,7 @@
           ['Steepest climb at a crawl', f0(veh.maxSlope) + '°' + (veh.maxSlope >= 60 ? ' or more: friction and the cliffs decide, not the motors' : '') + ', so the route plans for ' + slopeLimit + '°'],
           ['Speed on 10° / 20° / 30° ground', f1(veh.speed(10)) + ' / ' + f1(veh.speed(20)) + ' / ' + f1(veh.speed(30)) + ' m/s'],
           ['Charge while driving flat out', f1(veh.ec(0)) + ' per second; on 20°: ' + f1(veh.ec(20)) + ' per second'],
+          veh.tip && veh.tip.ok ? ['Tips over at (standing still)', 'about ' + f0(veh.tip.climb) + '° nose up, ' + f0(veh.tip.descend) + '° nose down, ' + f0(veh.tip.side) + '° across a slope (centre of mass ' + f1(veh.tip.height) + ' m above the wheels, wheels ' + f1(veh.tip.wheelbase) + ' m apart lengthwise and ' + f1(veh.tip.track) + ' m across)'] : null,
           veh.warnings.length ? ['Warnings', veh.warnings.join(' ')] : null,
         ].filter(Boolean).map((r) => h('tr', {}, h('th', { text: r[0] }), h('td', { text: r[1] })))))) : null,
       ].filter(Boolean);
@@ -174,6 +175,32 @@
         parts.push(h('div', { class: 'card' }, h('h3', {}, 'No route'),
           h('p', { class: 'status bad', text: main.error || main.reason }),
           main.minSlope ? h('p', { text: 'A rover that can take about ' + main.minSlope + '° would get across (a safe route needs more). Raise the limit above, or move the goal.' }) : (main.error ? null : h('p', { text: 'Even a 70° limit does not join them: open water in between. Try a rover that can cross water, or choose a point on the same landmass.' }))));
+      }
+      if (main && main.ok && window.KSPNetPlan && window.KSPScenario) {
+        const Net = window.KSPNetPlan;
+        const box = h('div', {}), prog = h('span', { class: 'hint', role: 'status' });
+        const go = h('button', { class: 'btn', type: 'button' }, 'Check the relays along the route');
+        go.addEventListener('click', () => {
+          go.disabled = true; prog.textContent = 'Scanning…';
+          const relays = window.KSPScenario.simNodes();
+          const gen = Net.routeLink({ world: App.world, lookup: App.lookup, settings: App.simSettings(), relays: relays, t0: App.state.scenario.ut, minSignal: 0 }, s.body, main.path, { power: (s.link && s.link.power) || 5e5 });
+          (function tick() {
+            const stop = Date.now() + 30; let r;
+            do { r = gen.next(); } while (!r.done && Date.now() < stop);
+            if (!r.done) { setTimeout(tick, 0); return; }
+            go.disabled = false; prog.textContent = '';
+            const v = r.value;
+            box.replaceChildren(...[
+              h('p', { class: v.worst >= 0.9 ? 'status ok' : v.gaps.length ? 'status bad' : 'status', text: 'Average uptime along the route ' + Math.round(v.mean * 100) + '%, worst point ' + Math.round(v.worst * 100) + '%' + (v.gaps.length ? '; ' + v.gaps.length + ' of ' + v.rows.length + ' points are out of touch more than half the time.' : '.') }),
+              h('div', { class: 'scroll' }, h('table', {}, h('thead', {}, h('tr', {}, ['#', 'Latitude, longitude', 'In touch'].map((t) => h('th', { text: t })))),
+                h('tbody', {}, v.rows.map((q) => h('tr', {}, [String(q.k + 1), f1(q.lat) + ', ' + f1(q.lon), Math.round(q.uptime * 100) + '%'].map((x) => h('td', { text: x }))))))),
+            ]);
+          })();
+        });
+        parts.push(h('div', { class: 'card' }, h('h3', {}, 'Staying in touch along the route'),
+          h('div', { class: 'row' }, field('Rover antenna power (own, m)', num((s.link && s.link.power) || 5e5, (v) => { s.link = { power: Math.max(1e3, v || 5e5) }; App.saveState(); }, { size: 10, label: 'rover antenna power' })), go, prog),
+          box,
+          h('p', { class: 'hint' }, 'Twelve points along the route, each a landed rover with the antenna power above, against the relays and ground stations of the Scenario tab over about one rotation of the body. Stock CommNet has no terrain blocking, only the body itself, so a point in a deep crater is not shadowed here (a mod may do that).')));
       }
       out.replaceChildren(...parts);
       draw();

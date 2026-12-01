@@ -13,6 +13,7 @@ All notable changes to KSP CommNet Workbench. Versions follow [Semantic Versioni
   fuel pools: dynamic-pressure-held climb, air to closed-cycle switch for multi-mode engines, coast and circularising burn, chart of altitude and speed, and a search over
   five dynamic-pressure limits. No staging, roll or yaw; the trim is assumed.
 - **Propellers:** a best-pitch mode (a pilot working the blade pitch) next to the saved pitch; `rpmLimit` caps the rotor speed and `servoMotorLimit` its torque.
+- **Guidance**: the pilot's kick-over and follow-the-velocity profile (box "Kick-over"), "Search the best guidance" over kick, pressure limit and acceleration limit, hot staging, a rocket that cannot lift off lights its next stage at once (or is told thrust and weight), a weak stage burns along the velocity, fairings (panel mass, shielding), parachute descent speeds, turning (load factor, rate, radius, bank, roll time), rotor control (torque balance, differential authority), tipping angles and a relay check along a rover route.
 - **Staging** in the ascent: stage numbers, decouplers, tanks drained through the reachable parts with the game's priority, engines that run dry, a craft rebuilt after each drop; the stage table and events in the result. A craft with no engine is told so.
 - **Entry from orbit** and **approach and landing** cards (peak g, dynamic pressure, heating comparison; stall, approach, glide, roll-out), **sideways stability and control** (weathercock, dihedral, control power, inertia, crosswind), **forward flight on rotors** (collective and tilt per speed), electric endurance, a warning for craft saved upright in the SPH.
 - **Rover from a craft** (Rover routes tab): wheel torque curves, radius, friction and weight give the top speed, the steepest climb, the speed on each slope and the charge; the route planner uses them. `scripts/build-flight-data.js` now reads the wheel motors' torque curves and friction.
@@ -20,6 +21,9 @@ All notable changes to KSP CommNet Workbench. Versions follow [Semantic Versioni
   biomes crossed, waypoints to copy, and the smallest slope that connects two points when none does.
 
 ### Fixed
+- Fuel lines in older craft files (`PARTDATA tgt`, an id after the part name) were not linked, so engines fed by a line from another tank never got propellant.
+- Deprecated part names (Mainsail, Skipper, toroidal tank, ...) in the stock craft are read as the current parts.
+- An engine whose top-priority tank ran dry mid-step was marked starved (the next tank's propellant is taken in the same step now).
 - `rover.js` was loaded twice by `index.html` (and before the data it needs); it is now loaded once, after `flight-data.js`.
 - Craft files in the older format (attachment ids without trailing fields) were not read as attached, so stacked parts counted their covered faces for drag.
 

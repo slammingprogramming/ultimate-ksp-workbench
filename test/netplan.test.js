@@ -215,6 +215,16 @@ test('base candidates: flat ground scored by how well it sees the network; near 
   assert.ok(Net.runSync(Net.baseCandidates({ world, lookup, settings, relays: [], t0: 0 }, 'Jool')).error);
 });
 
+test('route link: points on the Kerbin-facing side of the Mun stay in touch with the ground station and points on the far side do not', () => {
+  const near = { lat: 0, lon: 47.4 }, far = { lat: 0, lon: 227.4 };
+  const r = Net.runSync(Net.routeLink({ world, lookup, settings, relays: [], t0: 0, minSignal: 0.1 }, 'Mun', [near, far], { power: 2e9, count: 2 }));
+  assert.strictEqual(r.rows.length, 2);
+  assert.ok(r.rows[0].uptime >= 0 && r.rows[0].uptime <= 1 && r.rows[1].uptime <= 1);
+  assert.ok(r.rows[0].uptime >= r.rows[1].uptime, JSON.stringify(r.rows));
+  assert.ok(r.mean >= 0 && r.worst <= r.mean && Array.isArray(r.gaps));
+  assert.deepStrictEqual(Net.runSync(Net.routeLink({ world, lookup, settings, relays: [], t0: 0 }, 'Mun', [], {})).rows, []);
+});
+
 test('where to earn: moons and planets ranked by science per delta-v; thick atmospheres are priced without the ascent', () => {
   const e = Net.earnTable(world, ['Mun', 'Minmus', 'Duna', 'Ike', 'Kerbol', 'Nowhere'], 0);
   assert.deepEqual(new Set(e.map((x) => x.body)), new Set(['Mun', 'Minmus', 'Duna', 'Ike']));

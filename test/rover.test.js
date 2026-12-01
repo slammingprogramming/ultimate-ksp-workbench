@@ -106,3 +106,13 @@ test('a rover from a craft: no wheels or no motors is said plainly, and the rout
   assert.ok(car.ok && hand.ok && car.vehicle && car.ecTotal > 0, JSON.stringify([car.ok, hand.ok]));
   assert.ok(car.timeS >= hand.timeS * 0.5 && isFinite(car.timeS), 'time ' + car.timeS + ' vs ' + hand.timeS);
 });
+
+test('tipping: a wide low rover tips later than a narrow one, and the climb limit never exceeds the tip angle', () => {
+  const c = wheelCraft('roverWheel1', 4);
+  const t = Rover.tipping(c);
+  assert.ok(t.ok, t.reason);
+  assert.ok(t.climb > 15 && t.climb < 89 && t.side > 15 && t.side < 89 && t.height > 0, JSON.stringify(t));
+  assert.ok(Math.abs(t.wheelbase - 2) < 0.01 && Math.abs(t.track - 2) < 0.01, 'the wheels are 2 m apart both ways');
+  const v = Rover.vehicle(c, KERBIN);
+  assert.ok(v.maxSlope <= t.climb + 1e-9 && v.tip && v.tip.ok);
+});

@@ -274,6 +274,7 @@ async function main() {
     await page.click('#tab-flight button:has-text("Fly the ascent")');
     await page.waitForSelector('#tab-flight >> text=In orbit.', { timeout: 60000 });
     assert.match(await page.innerText('#tab-flight'), /stages fired/i);
+    assert.match(await page.innerText('#tab-flight'), /Search the best guidance/i);
     await page.click('#tab-flight button:has-text("Fly the entry")');
     await page.waitForSelector('#tab-flight >> text=Highest deceleration', { timeout: 60000 });
     assert.match(await page.innerText('#tab-flight'), /Approach and landing on Kerbin/);
@@ -283,6 +284,10 @@ async function main() {
     await page.click('#tabbtn-rover');
     await page.waitForSelector('#tab-rover >> text=Fastest', { timeout: 30000 });
     assert.ok(!/\bnull\b|\bundefined\b|NaN/.test(await page.innerText('#tab-rover')), 'rover tab shows no null/undefined/NaN');
+    assert.match(await page.innerText('#tab-rover'), /Staying in touch along the route/i);
+    await page.click('#tab-rover button:has-text("Check the relays along the route")');
+    await page.waitForSelector('#tab-rover >> text=Average uptime along the route', { timeout: 60000 });
+    assert.ok(!/null|undefined|NaN/.test(await page.innerText('#tab-rover')), 'rover tab shows no null/undefined/NaN after the check');
     step('rover routes');
 
     // Planner budget fields are there and keep their value

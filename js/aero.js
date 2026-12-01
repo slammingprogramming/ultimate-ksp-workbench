@@ -124,9 +124,17 @@
     const gearDown = opts.gear === 'down';
     for (const e of parts) {
       const cubes = e.fd.cubes;
+      if (e.p.shielded) { e.cube = null; continue; }                  // inside a fairing: the air does not reach it
+      if (e.p.fairing && e.p.fairingOn && e.p.fairing.length > 1) {   // a fairing on: its panels are a body of revolution along the part's Y axis (area and drag figures are my estimate)
+        const S = e.p.fairing, R = Math.max(...S.map((x) => x[1])), H = Math.max(...S.map((x) => x[0]));
+        let side = 0; for (let k = 1; k < S.length; k++) side += (S[k][1] + S[k - 1][1]) * Math.max(0, S[k][0] - S[k - 1][0]);
+        e.cube = { area: [side / 2, side / 2, Math.PI * R * R, 0, side / 2, side / 2], cd: [0.6, 0.6, 0.35, 0, 0.6, 0.6], depth: [1, 1, 1, 1, 1, 1], center: [0, H / 2, 0] };
+        continue;
+      }
       if (!cubes || !cubes.length || e.fd.model === 'none') { e.cube = null; continue; }
       const pick = (re) => cubes.find((c) => re.test(c.name));
-      const c = gearDown ? (pick(/extend|deploy|^b$/i) || cubes[0]) : (pick(/^(default|clean|neutral|retracted|packed|a|0)$/i) || cubes[0]);
+      const isChute = opts.chutes && /parachute/i.test(e.id);
+      const c = isChute ? (pick(/^deployed$/i) || cubes[0]) : gearDown ? (pick(/extend|deploy|^b$/i) || cubes[0]) : (pick(/^(default|clean|neutral|retracted|packed|a|0)$/i) || cubes[0]);
       e.cube = { area: [], cd: [], depth: [], center: c.c };
       for (let k = 0; k < 6; k++) { e.cube.area.push(c.f[k * 3]); e.cube.cd.push(c.f[k * 3 + 1]); e.cube.depth.push(c.f[k * 3 + 2]); }
     }
@@ -499,7 +507,7 @@
   function level(model, body, alt, V, opts) {
     opts = opts || {};
     const mp = ready(model, opts.fuel === undefined ? model.fuel : opts.fuel);
-    const a = env(body, alt), W = mp.mass * a.g;
+    const a = env(body, alt), W = mp.mass * a.g * (opts.load || 1);          // load: the weight to carry in g's (a turn)
     const alphaMax = opts.alphaMax || 20;
     const t1 = (al) => thrust(model, a, V, 1, al);
     const maxPitchSurface = model.parts.some((e) => e.fd.lift && e.fd.lift.some((l) => l.kind === 'ctrl' && !l.noPitch && Math.abs(dot(unit(rot(e.q, AX.X)), model.r)) > 0.7));
@@ -686,6 +694,71 @@
     return { rows: rows, vmax: vmax };
   }
 
+
+  /** Turning at an altitude and speed: the most load factor the wings can give (at the angle of attack limit), the most the engines can hold (the thrust that cancels the
+   *  extra drag), the turn rate and radius and the bank angle for each, and the time to roll to 60 degrees of bank from the control power. The craft is a point mass
+   *  turning in a plane; no structural limit (the game has none for the parts' load beyond joint strength, which is not modelled), no pilot. */
+  function turn(model, body, alt, V, opts) {
+    opts = opts || {};
+    const base = level(model, body, alt, V, opts);
+    if (!base.ok) return { ok: false, reason: base.reason };
+    const at = (n) => level(model, body, alt, V, Object.assign({}, opts, { load: n }));
+    const most = (good) => { let lo = 1, hi = 15; if (good(at(hi))) return hi; for (let i = 0; i < 16; i++) { const mid = (lo + hi) / 2; if (good(at(mid))) lo = mid; else hi = mid; } return lo; };
+    const nMax = most((r) => r.ok), nSus = most((r) => r.ok && r.excess >= 0);
+    const g = base.W / base.mass, rad = Math.PI / 180;
+    const pack = (n) => { const w = n > 1 ? (g * Math.sqrt(n * n - 1)) / V : 0; return { n: n, rate: w / rad, radius: w > 0 ? V / w : Infinity, bank: Math.acos(1 / n) / rad }; };
+    const la = lateral(model, body, alt, V, base.alpha, opts);
+    const accel = Math.max(1e-6, la.accel.roll * rad);
+    return { ok: true, instant: pack(nMax), sustained: pack(nSus), rollTime60: 2 * Math.sqrt((60 * rad) / accel), rollAccel: la.accel.roll, V: V, alt: alt };
+  }
+
+  /** A helicopter's yaw and differential control at the hover: the torque the rotors put on the airframe (signed by the way each spins; counter-rotating rotors cancel),
+   *  how much is left over, and what a change of blade pitch of `dp` degrees (default 2) on one side against the other can do about roll, pitch and yaw. */
+  function rotorControl(model, body, alt, opts) {
+    opts = opts || {};
+    const hv = hover(model, body, alt, opts);
+    if (!hv || hv.hoverPitch === null) return null;
+    const a = env(body, alt || 0), up = model.u, dp = opts.dp || 2;
+    const mp = ready(model, opts.fuel === undefined ? model.fuel : opts.fuel), cm = mp.cm;
+    const lifters = model.rotors.filter((r) => r.blades.length && Math.abs(dot(r.axis, up)) > 0.7);
+    const run = (rt, p) => { const rpm = (opts.rpm || model.opts.rpm || rt.rpmMax) * rt.limit; return rotorRun(model, rt, a, model.f, 0, rpm, p, up); };
+    let net = 0, total = 0;
+    const rows = lifters.map((rt) => {
+      const r0 = run(rt, hv.hoverPitch), spin = rt.ccw ? 1 : -1, axUp = Math.sign(dot(rt.axis, up)) || 1;
+      const q = spin * axUp * r0.torque;                                   // the torque the blades put back on the craft about the vertical, sign = way round
+      net += q; total += r0.torque;
+      const arm = sub(rt.pos, cm);
+      return { rt: rt, r0: r0, q: q, armF: dot(arm, model.f), armR: dot(arm, model.r), dT: 0, dQ: 0 };
+    });
+    // raise the blade pitch on the side that is wanted up and lower it on the other, for each axis
+    const moment = (armKey) => rows.reduce((m, r) => { if (!r[armKey]) return m; const up1 = run(r.rt, hv.hoverPitch + dp), dn1 = run(r.rt, hv.hoverPitch - dp); return m + Math.abs(r[armKey]) * (dot(up1.F, up) - dot(dn1.F, up)) / 2; }, 0);
+    const Mroll = moment('armR'), Mpitch = moment('armF');
+    let Myaw = 0;
+    for (const r of rows) Myaw += (run(r.rt, hv.hoverPitch + dp).torque - run(r.rt, hv.hoverPitch - dp).torque) / 2;      // pitch up on the rotors that turn one way and down on the others: the changes add
+    const I = inertia(model, opts.fuel === undefined ? model.fuel : opts.fuel), deg = 180 / Math.PI;
+    return { rotors: rows.length, net: net, total: total, imbalance: total > 0 ? Math.abs(net) / total : 0, balanced: total > 0 && Math.abs(net) / total < 0.05,
+      roll: { moment: Mroll, accel: (Mroll / Math.max(1e-9, I.roll)) * deg }, pitch: { moment: Mpitch, accel: (Mpitch / Math.max(1e-9, I.pitch)) * deg }, yaw: { moment: Math.abs(Myaw), accel: (Math.abs(Myaw) / Math.max(1e-9, I.yaw)) * deg }, dp: dp, hoverPitch: hv.hoverPitch };
+  }
+
+  /** The speed a craft comes down at under its deployed parachutes at an altitude (m/s): the drag of the chutes' deployed drag cubes, flow along the chute's own axis,
+   *  against the weight (the rest of the craft's drag is left out, so this is a little high). model must be built with opts.chutes. */
+  function chuteSpeed(model, body, alt, opts) {
+    opts = opts || {};
+    const mp = ready(model, opts.fuel === undefined ? model.fuel : opts.fuel), a = env(body, alt), W = mp.mass * a.g;
+    const chutes = model.parts.filter((e) => /parachute/i.test(e.id) && e.cube);
+    if (!chutes.length) return null;
+    const force = (V) => {
+      const mach = a.sound > 0 ? V / a.sound : 0, qk = (0.5 * a.rho * V * V) / 1000;
+      let f = 0;
+      for (const e of chutes) { const c = cubeDrag(e, [0, -1, 0], mach, a.rho * V); f += qk * c.areaDrag * P.cubeMult * c.pr * P.dragMult; }
+      return f;
+    };
+    if (a.rho <= 0 || force(300) < W) return { speed: null, weight: W, chutes: chutes.length, reason: 'the air is too thin for these parachutes to slow this craft' };
+    let lo = 0.5, hi = 300;
+    for (let i = 0; i < 40; i++) { const mid = (lo + hi) / 2; if (force(mid) < W) lo = mid; else hi = mid; }
+    return { speed: (lo + hi) / 2, weight: W, mass: mp.mass, chutes: chutes.length };
+  }
+
   /** Climb rate (m/s) and flight-path angle (degrees) at full throttle from the level-flight figures (the excess thrust over weight). */
   function climb(lv) {
     if (!lv || !lv.ok) return null;
@@ -757,5 +830,5 @@
     return null;
   }
 
-  return { inertia: inertia, authority: authority, lateral: lateral, rotorLevel: rotorLevel, rotorEnvelope: rotorEnvelope, rotorRun: rotorRun, capOf: capOf, ready: ready, hover: hover, level: level, climb: climb, envelope: envelope, cruise: cruise, takeoff: takeoff, bladePitch: bladePitch, moment: moment, G0: G0, curve: curve, env: env, build: build, aero: aero, thrust: thrust, rotorThrust: rotorThrust, pitchSigns: pitchSigns, orientation: orientation, massProps: massProps, rot: rot, dot: dot, add: add, sub: sub, mul: mul, cross: cross, unit: unit, OXYGEN: OXYGEN };
+  return { turn: turn, rotorControl: rotorControl, chuteSpeed: chuteSpeed, inertia: inertia, authority: authority, lateral: lateral, rotorLevel: rotorLevel, rotorEnvelope: rotorEnvelope, rotorRun: rotorRun, capOf: capOf, ready: ready, hover: hover, level: level, climb: climb, envelope: envelope, cruise: cruise, takeoff: takeoff, bladePitch: bladePitch, moment: moment, G0: G0, curve: curve, env: env, build: build, aero: aero, thrust: thrust, rotorThrust: rotorThrust, pitchSigns: pitchSigns, orientation: orientation, massProps: massProps, rot: rot, dot: dot, add: add, sub: sub, mul: mul, cross: cross, unit: unit, OXYGEN: OXYGEN };
 });

@@ -59,7 +59,22 @@
     const priority = (i) => (P[i].sepI < 0 ? -1 : P[i].sepI) * 10 + P[i].resPri;
     const isDec = (i) => !!(P[i].db && (P[i].db.dec === 1 || P[i].db.dec === 3));
     const blocks = (i) => !!(P[i].db && (P[i].db.noXfeed || isDec(i)));
-    const massOf = (i) => { let m = P[i].db.mass - (P[i].db.crew || 0) * 0.094 + (P[i].modMass || 0); for (const k of Object.keys(amt[i])) m += amt[i][k] * dens(k); return m; };
+    // fairings: the panels (the part's modMass) leave when the fairing's stage fires; while they are on, the parts inside them are out of the air
+    const fOn = P.map((p) => !!(p.fairing && p.fairing.length > 1));
+    const modM = (i) => (P[i].fairing && P[i].fairing.length > 1 ? (fOn[i] ? P[i].modMass || 0 : 0) : P[i].modMass || 0);
+    const inside = P.map(() => []);
+    P.forEach((fp, f) => {
+      if (!fOn[f] || !fp.pos || !fp.rot) return;
+      const S = fp.fairing.slice().sort((x, y) => x[0] - y[0]), ax = A.rot(fp.rot, [0, 1, 0]), Hm = S[S.length - 1][0];
+      const radiusAt = (h) => { for (let k = 1; k < S.length; k++) if (h <= S[k][0]) { const t = (h - S[k - 1][0]) / ((S[k][0] - S[k - 1][0]) || 1); return S[k - 1][1] + t * (S[k][1] - S[k - 1][1]); } return S[S.length - 1][1]; };
+      P.forEach((p, j) => {
+        if (j === f || !p.pos) return;
+        const d = [p.pos[0] - fp.pos[0], p.pos[1] - fp.pos[1], p.pos[2] - fp.pos[2]], h = d[0] * ax[0] + d[1] * ax[1] + d[2] * ax[2];
+        const rad = Math.hypot(d[0] - h * ax[0], d[1] - h * ax[1], d[2] - h * ax[2]);
+        if (h > 0.05 && h < Hm && rad < 0.95 * radiusAt(h)) inside[j].push(f);
+      });
+    });
+    const massOf = (i) => { let m = P[i].db.mass - (P[i].db.crew || 0) * 0.094 + modM(i); for (const k of Object.keys(amt[i])) m += amt[i][k] * dens(k); return m; };
     const stageNums = noStaging ? [] : [...new Set(P.filter((p, i) => alive[i]).map((p) => p.istg).filter((s) => s >= 0))].sort((a, b) => b - a);
     const lit = new Set(), starved = new Set();
     // an engine in no stage burns from the start (and with staging off every engine does)
@@ -106,8 +121,9 @@
         let taken = 0;
         for (const q of ps) {
           let need = (tonnes * (q[1] * dens(q[0]))) / w / dens(q[0]);                  // units
-          const src = sourcesOf(i, q[0]);
-          for (let pass = 0; pass < 3 && need > 1e-12 && src.length; pass++) {
+          for (let pass = 0; pass < 6 && need > 1e-12; pass++) {
+            const src = sourcesOf(i, q[0]);                               // again each pass: when the first-ranked tank empties mid-step, the next rank takes over
+            if (!src.length) break;
             const each = need / src.length;
             for (const t of src) { const g = Math.min(each, amt[t][q[0]]); amt[t][q[0]] -= g; need -= g; taken += g * dens(q[0]); }
           }
@@ -121,8 +137,23 @@
         const fired = []; for (let i = 0; i < n; i++) if (alive[i] && P[i].istg === s) fired.push(i);
         for (const i of fired) if (alive[i] && isDec(i)) for (const j of dropSet(i)) { info.dropped++; info.mass += massOf(j); alive[j] = false; lit.delete(j); starved.delete(j); }
         for (const i of fired) if (alive[i] && P[i].db.eng) { lit.add(i); starved.delete(i); info.lit++; }
+        for (const i of fired) if (alive[i] && fOn[i]) { info.mass += P[i].modMass || 0; info.dropped++; info.fairings = (info.fairings || 0) + 1; fOn[i] = false; }
         cache = new Map();
         return info;
+      },
+      /** Does the next stage light an engine? (staging while the last stage still has a moment of fuel left is a hot staging) */
+      nextLights() { if (next >= stageNums.length) return false; const s = stageNums[next]; for (let i = 0; i < n; i++) if (alive[i] && P[i].istg === s && P[i].db.eng) return true; return false; },
+      /** Seconds the propellant within reach of engine i lasts at mdot (t/s). */
+      left(i, props, mdot) {
+        const ps = props.filter((q) => q[0] !== 'IntakeAir' && dens(q[0]) > 0);
+        const w = ps.reduce((x, q) => x + q[1] * dens(q[0]), 0) || 1;
+        let t = Infinity;
+        for (const q of ps) {
+          const tanks = noFlow(q[0]) ? [i] : reach(i);
+          let have = 0; for (const x of tanks) have += (amt[x][q[0]] || 0) * dens(q[0]);
+          t = Math.min(t, have / ((mdot * (q[1] * dens(q[0]))) / w));
+        }
+        return t;
       },
       /** Is the next stage only a drop of spent parts? Then it can fire without waiting for the engines to stop. */
       jettisonReady() {
@@ -152,6 +183,7 @@
           q.sym = (p.sym || []).map((x) => map[x]).filter((x) => x >= 0);
           q.att = {}; for (const [k, v] of Object.entries(p.att || {})) if (map[v] >= 0) q.att[k] = map[v];
           q.target = p.target >= 0 && map[p.target] >= 0 ? map[p.target] : -1;
+          q.modMass = modM(i); q.fairingOn = fOn[i]; q.shielded = inside[i].some((f) => fOn[f] && alive[f]);
           q.res = {}; for (const k of Object.keys(amt[i])) q.res[k] = [amt[i][k], p.res && p.res[k] ? p.res[k][1] : amt[i][k]];
           return q;
         });
@@ -210,9 +242,9 @@
     let t = 0;
     const ev = (what) => events.push({ t: t, what: what });
     // fire stages until something burns (a stage that only holds a clamp or a parachute does not count), and later whenever the lit engines are dry
-    function stageUp(first0) {
+    function stageUp(first0, hot) {
       let changed = false;
-      for (let guard = 0; guard < 30 && S.hasNext() && (!S.running() || S.jettisonReady()); guard++) {
+      for (let guard = 0; guard < 30 && S.hasNext() && (!S.running() || S.jettisonReady() || (hot && S.nextLights())); guard++) {
         const before = mass;
         const info = S.fire();
         changed = true;
@@ -231,6 +263,9 @@
     let maxQ = { q: 0, t: 0, alt: 0 }, maxMach = 0, liftoff = null, switchedAt = null, trimBad = 0, trimN = 0;
     let reason = null, ok = false, nextSample = 0, lastSwitchCheck = 0, stagnant = 0;
     const hist = [];
+    let kicked = false, turned = false;                        // the pilot's kick over and the follow-the-velocity phase
+    let hotNow = false;                                       // the lit engines have less than `lead` seconds of propellant left
+    const lead = opts.hot === false ? 0 : (opts.hot || 0.6);
     const basis = (p) => { const r = Math.hypot(p[0], p[1]); const rh = [p[0] / r, p[1] / r]; return { r: r, rh: rh, th: [rh[1], -rh[0]] }; };
     const dotp = (a, b) => a[0] * b[0] + a[1] * b[1];
 
@@ -273,7 +308,7 @@
     const phiRate = 7 * DEG;
     while (t < tMax) {
       // staging: when every lit engine has run dry (or the next stage only drops spent parts), fire the next stage
-      if (stageUp(false)) { rebuild(); cm = A.ready(mRock, 1).cm; lastSwitchCheck = t; stagnant = 0; hist.length = 0; }
+      if (stageUp(false, hotNow)) { rebuild(); cm = A.ready(mRock, 1).cm; lastSwitchCheck = t; stagnant = 0; hist.length = 0; }
       const model = models[mode === 'air' ? 'air' : 'rocket'];
       if (t >= nextSample - 1e-9) cm = A.ready(model, 1).cm;
       const s = air();
@@ -286,6 +321,14 @@
       if (!ground && s.alt < -5 && vr < 0) { reason = 'it came back down (crashed)'; break; }
       if (!ground && s.V < 25 && s.alt > 150 && vr < 0 && top > 0 && s.alt < top) { reason = 'it stalled and fell'; break; }
       if (!S.running() && !S.hasNext()) { reason = 'out of propellant'; break; }
+      if (ground && pad && t >= 3 && S.hasNext() && S.nextLights()) {            // a pilot whose rocket will not rise presses space again
+        if (stageUp(false, true)) { rebuild(); continue; }
+      }
+      if (ground && pad && t >= 6) {
+        const tf6 = A.thrust(models.rocket, s.a, 0.1, 1, 0), F6 = Math.hypot(tf6.F[0], tf6.F[1], tf6.F[2]);
+        reason = 'it never lifts off: the engines that are lit give ' + F6.toFixed(0) + ' kN at the pad against a weight of ' + (mass * mu / (R * R)).toFixed(0) + ' kN (a craft built to fire in space, or one that needs its first stage lit)';
+        break;
+      }
 
       // guidance: pitch phi and throttle
       let thr = 1, gcmd = null, phT = phi;
@@ -297,7 +340,15 @@
       if (ground) {
         phT = pad ? Math.PI / 2 : rotate;
       } else if (inAir || (top > 0 && s.alt < 0.5 * top && !apOut)) {
-        if (pad) {
+        if (pad && opts.kick) {
+          // what a pilot does: straight up until about 80 m/s, a small kick over, then hold the nose on the velocity (no angle of attack) and let gravity bend the path
+          const want = Math.PI / 2 - opts.kick * DEG;
+          if (!kicked && s.V >= (opts.kickV || 80)) kicked = true;
+          if (!kicked) gcmd = Math.PI / 2;
+          else if (s.ga > want + 0.3 * DEG && !turned) { gcmd = null; phT = want; }
+          else { turned = true; gcmd = null; phT = s.ga; }
+          if (orb.bound && orb.ap >= target * 1.03 && orb.pe < 0.9 * target && vr > 15 && s.alt > 0.3 * top) { thr = 0; phT = s.ga; }
+        } else if (pad) {
           const hT = Math.max(0.6 * top, 25000);
           const x = clamp((s.alt - 500) / (hT - 500), 0, 1);
           gcmd = s.alt < 500 ? Math.PI / 2 : Math.PI / 2 * (1 - Math.pow(x, 0.5));
@@ -316,7 +367,10 @@
         const hold = high ? Math.max(target, Math.min(orb.ap, s.alt + 2000)) : target;
         if (high && vr > 15) thr = 0;
         const vrDes = clamp((hold - s.alt) / 45, -50, Math.min(300, 0.3 * Math.abs(vt) + 100));
-        phT = thr === 0 ? Math.atan2(vr, vt) : Math.asin(clamp((gEff + 0.5 * (vrDes - vr)) / aT, -0.35, 1));
+        // a stage that cannot hold its height (thrust under the net weight) burns along the velocity, as a pilot does, and lets the height go down to a floor above the air
+        const floor = top + (opts.floorKm === undefined ? -20 : opts.floorKm) * 1000;
+        const weak = opts.weak !== false && aT < gEff && s.alt > floor && vt > 0.3 * Math.sqrt(mu / s.b.r);
+        phT = thr === 0 || weak ? Math.atan2(vr, vt) : Math.asin(clamp((gEff + 0.5 * (vrDes - vr)) / aT, -0.35, 1));
       }
 
       // engine mode: stay on air while it carries the craft, then switch (or end if there is no closed cycle). "Carries" = the craft is still gaining
@@ -369,9 +423,11 @@
       }
 
       // burn: every running engine takes its propellant from the tanks it can reach; one that cannot goes dark
+      let minLeft = Infinity;
       for (const r of tf.rows) {
         if (!(r.mdot > 0)) continue;
         const o = origOf[r.en.e.i];
+        minLeft = Math.min(minLeft, S.left(o, r.props || [], r.mdot));
         const taken = S.drain(o, r.props || [], r.mdot * dt);
         mass -= taken;
         if ((taken < r.mdot * dt * 0.999 || !S.available(o, r.props || [])) && !S.starved.has(o)) {
@@ -380,6 +436,8 @@
           if (last && last.t === t && last.what.indexOf(S.P[o].name + ' runs dry') === 0) { last.n = (last.n || 1) + 1; last.what = S.P[o].name + ' runs dry (x' + last.n + ')'; } else ev(S.P[o].name + ' runs dry');
         }
       }
+
+      hotNow = lead > 0 && isFinite(minLeft) && minLeft < lead;
 
       if (t >= nextSample - 1e-9) {
         // can the pitch surfaces hold this angle of attack? (moment at deflection 0 and 1)
@@ -523,10 +581,45 @@
     };
   }
 
+  // ---- parachutes -----------------------------------------------------------------------------------------------------------------
+  /** The speed the craft comes down at under its parachutes at several heights on a body, with the propellant fraction left (default 10%): { ok, rows: [{ alt, speed }],
+   *  chutes, mass }. The rest of the craft's drag is left out, so the speeds are a little high; opening height, semi-deployed time and the chutes' failure above a
+   *  speed are not modelled. */
+  function parachute(craft, body, opts) {
+    opts = opts || {};
+    if (!(body.atmo > 0)) return { ok: false, reason: (body.id || 'This body') + ' has no air for parachutes.' };
+    const model = A.build(craft, { chutes: true, gear: 'up', fuel: opts.fuel === undefined ? 0.1 : opts.fuel, forward: opts.forward, up: opts.up });
+    const alts = opts.alts || [0, 500, 1000, 3000, 5000].filter((h) => h < body.atmo);
+    const rows = [];
+    let chutes = 0, mass = 0;
+    for (const alt of alts) { const r = A.chuteSpeed(model, body, alt, { fuel: opts.fuel === undefined ? 0.1 : opts.fuel }); if (!r) return { ok: false, reason: 'This craft has no parachute.' }; chutes = r.chutes; mass = r.mass || mass; rows.push({ alt: alt, speed: r.speed, reason: r.reason }); }
+    return { ok: true, rows: rows, chutes: chutes, mass: mass };
+  }
+
   /** How good a result is, for comparing runs: an orbit beats everything (less propellant is better), otherwise the higher periapsis wins. */
   const score = (r) => (r.ok ? 1e6 - r.propellantUsed : r.pe);
   /** The dynamic-pressure limits worth trying when the guidance is searched (Pa). */
   const QLIST = [15000, 20000, 25000, 30000, 40000];
+  /** The guidance settings worth trying when the flight is searched: for a pad launch the pilot's kick-over (0 = the altitude schedule) against the pressure limit, with
+   *  a few acceleration limits; for a runway take-off the pressure limits only. Each is { qMax (Pa), kick (deg, 0 = none), maxG }. */
+  function candidates(pad) {
+    if (!pad) return QLIST.map((q) => ({ qMax: q, kick: 0, maxG: 3.5 }));
+    const out = [];
+    for (const kick of [0, 3, 6, 10]) for (const q of [15000, 25000, 40000]) out.push({ qMax: q, kick: kick, maxG: 3.5 });
+    out.push({ qMax: 25000, kick: 0, maxG: 2.5 }, { qMax: 25000, kick: 6, maxG: 2.5 }, { qMax: 25000, kick: 6, maxG: 5 });
+    return out;
+  }
+  /** Fly every candidate and keep the best (an orbit with the least propellant, else the highest periapsis). Synchronous; the UI runs the same list a step at a time. */
+  function search(craft, body, opts) {
+    opts = opts || {};
+    const pad = opts.start ? opts.start === 'pad' : /vab/i.test(craft.type || '');
+    let best = null;
+    for (const c of candidates(pad)) {
+      let r; try { r = simulate(craft, body, Object.assign({}, opts, c)); } catch (e) { continue; }
+      if (!best || score(r) > score(best.r)) best = { cand: c, r: r };
+    }
+    return best;
+  }
 
-  return { simulate: simulate, descend: descend, landing: landing, orbitOf: orbitOf, makeStaging: makeStaging, score: score, QLIST: QLIST };
+  return { simulate: simulate, descend: descend, landing: landing, parachute: parachute, orbitOf: orbitOf, makeStaging: makeStaging, score: score, QLIST: QLIST, candidates: candidates, search: search };
 });

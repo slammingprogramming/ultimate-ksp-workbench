@@ -165,6 +165,21 @@
           h('p', { class: 'hint' }, 'From the same part forces as the rest, with a 2° slip. Point masses for inertia (a long tank looks a little easier to turn than it is), no engine torque, no wheels. The turning rate is a ceiling: the game also limits how fast the surfaces move and SAS damps what the pilot asks for.')));
       }
 
+      // ---- turning ---------------------------------------------------------------------------------------------
+      if (lv.ok) {
+        const tn = Aero.turn(model, body, s.alt, s.speed, { fuel: s.fuel });
+        if (tn.ok) {
+          const row = (name, x) => [name, f1(x.n) + ' g, ' + f1(x.rate) + ' °/s, radius ' + (x.radius < 1e5 ? f0(x.radius) + ' m' : '–') + ', bank ' + f0(x.bank) + '°'];
+          parts.push(h('div', { class: 'card' }, h('h3', {}, 'Turning at ' + km(s.alt) + ' and ' + f0(s.speed) + ' m/s'),
+            h('div', { class: 'scroll' }, h('table', {}, h('tbody', {}, [
+              row('At once (wings at the angle limit, the speed bleeds)', tn.instant),
+              row('Holding speed (thrust cancels the extra drag)', tn.sustained),
+              ['Roll to 60° of bank', f1(tn.rollTime60) + ' s from the control power (a ceiling: no rate limit, no stick)'],
+            ].map((r) => h('tr', {}, h('th', { text: r[0] }), h('td', { text: r[1] })))))),
+            h('p', { class: 'hint' }, 'A point mass turning in a plane: the load the wings can give at the angle-of-attack limit, the load the engines can hold, and the turn rate and radius that go with each. No structural limit and no pilot.')));
+        }
+      }
+
       // ---- hovering on rotors ----------------------------------------------------------------------------------
       const hv = rotors.length ? Aero.hover(model, body, s.alt, { fuel: s.fuel, rpm: s.rpm || undefined }) : null;
       if (hv) {
@@ -179,6 +194,21 @@
           h('p', { class: 'hint' }, 'Counts the rotors whose axis points up, in still air at the altitude above. Thrust rises with pitch, peaks, then falls as the blades stall; the pitch shown is the lowest that carries the weight. Torque is what the blades ask of the motor at that pitch.')));
       }
 
+
+      if (hv) {
+        const rc = Aero.rotorControl(model, body, s.alt, { fuel: s.fuel, rpm: s.rpm || undefined });
+        if (rc) {
+          parts.push(h('div', { class: 'card' }, h('h3', {}, 'Rotor control at the hover'),
+            h('div', { class: 'scroll' }, h('table', {}, h('tbody', {}, [
+              ['Rotors that lift', String(rc.rotors)],
+              ['Torque on the airframe', rc.balanced ? 'balanced: the counter-rotating rotors cancel (' + f1(rc.net) + ' of ' + f1(rc.total) + ' kN·m)' : 'NOT balanced: ' + f1(rc.net) + ' kN·m is left over (' + Math.round(rc.imbalance * 100) + '% of the total), the craft spins the other way unless a tail rotor, a rudder or counter-rotating blades take it'],
+              ['Roll from ±' + rc.dp + '° of differential pitch', f0(rc.roll.accel) + ' °/s²'],
+              ['Pitch from ±' + rc.dp + '° of differential pitch', f0(rc.pitch.accel) + ' °/s²'],
+              ['Yaw from ±' + rc.dp + '° of differential pitch', f0(rc.yaw.accel) + ' °/s²'],
+            ].map((r) => h('tr', {}, h('th', { text: r[0] }), h('td', { text: r[1] })))))),
+            h('p', { class: 'hint' }, 'The blade pitch of the rotors on one side raised and the other lowered by the same amount (collective stays at the hover pitch). Not modelled: cyclic pitch, a tail rotor as a separate rotor with its own axis, flapping.')));
+        }
+      }
 
       if (hv) {
         const re = Aero.rotorEnvelope(model, body, s.alt, { fuel: s.fuel, rpm: s.rpm || undefined });
@@ -196,7 +226,7 @@
         const res = h('div', {}), st = h('div', { class: 'status' });
         const top = body.atmo || 0;
         const defTarget = Math.round(Math.max(top + 10000, 80000) / 1000);
-        const run = (q) => Sim.simulate(craft, body, { fuel: s.fuel, target: (A.target || defTarget) * 1000, qMax: q * 1000, maxG: A.maxG, start: A.start === 'auto' ? undefined : A.start, gear: s.gear, blade: s.bladeMode === 'saved' ? undefined : 'auto', forward: model.f, up: model.u, stage: A.stage !== false });
+        const run = (q, kick, maxG) => Sim.simulate(craft, body, { fuel: s.fuel, target: (A.target || defTarget) * 1000, qMax: q * 1000, kick: kick === undefined ? A.kick || 0 : kick, maxG: maxG || A.maxG, start: A.start === 'auto' ? undefined : A.start, gear: s.gear, blade: s.bladeMode === 'saved' ? undefined : 'auto', forward: model.f, up: model.u, stage: A.stage !== false });
         const show = (r, note) => {
           res.replaceChildren(...[
             h('p', { class: r.ok ? 'status ok' : 'status bad', text: (r.ok ? 'In orbit. ' : 'Not in orbit: ' + r.reason + '. ') + 'Orbit ' + km(Math.max(0, r.pe)) + ' × ' + (isFinite(r.ap) ? km(Math.max(0, r.ap)) : 'escape') + (r.pe < 0 ? ' (periapsis below the ground: ' + km(r.pe) + ')' : '') + ', after ' + f0(r.t) + ' s.' + (note ? ' ' + note : '') }),
@@ -218,23 +248,41 @@
             field('Orbit altitude km', num(A.target, (v) => { A.target = v; changed(); }, { size: 5, label: 'orbit altitude', placeholder: String(defTarget) })),
             field('Start', select([['auto', 'From the craft type'], ['runway', 'Runway'], ['pad', 'Launch pad']], A.start, (v) => { A.start = v; changed(); }, 'Start')),
             field('Dynamic pressure held kPa', num(A.qMax, (v) => { A.qMax = v || 25; changed(); }, { size: 4, label: 'q limit' })),
+            field('Kick-over °', num(A.kick, (v) => { A.kick = v || 0; changed(); }, { size: 4, label: 'kick over angle', placeholder: '0' })),
             field('Acceleration limit g', num(A.maxG, (v) => { A.maxG = v || 3.5; changed(); }, { size: 4, label: 'g limit' })),
             field('Stages', select([['1', 'Follow the stage numbers'], ['0', 'Ignore them (everything burns, nothing drops)']], A.stage === false ? '0' : '1', (v) => { A.stage = v === '1'; changed(); }, 'Staging'))),
           h('div', { class: 'row' },
             h('button', { class: 'btn', type: 'button', onclick: () => { st.className = 'status'; st.textContent = 'Flying…'; setTimeout(() => { try { show(run(A.qMax)); st.textContent = ''; } catch (e) { st.className = 'status bad'; st.textContent = 'The simulation failed: ' + e.message; } }, 30); } }, 'Fly the ascent'),
             h('button', { class: 'btn ghost', type: 'button', onclick: () => {
-              const qs = Sim.QLIST.map((q) => q / 1000); let best = null, i = 0;
+              const pad = A.start === 'auto' ? /vab/i.test(craft.type || '') : A.start === 'pad';
+              const cs = Sim.candidates(pad); let best = null, i = 0;
               const next = () => {
-                if (i >= qs.length) { A.qMax = best.q; App.saveState(); show(best.r, 'Best of ' + qs.length + ' dynamic-pressure limits: ' + best.q + ' kPa (kept in the box above).'); st.textContent = ''; return; }
-                st.className = 'status'; st.textContent = 'Trying ' + qs[i] + ' kPa (' + (i + 1) + ' of ' + qs.length + ')…';
-                setTimeout(() => { try { const r = run(qs[i]); if (!best || Sim.score(r) > Sim.score(best.r)) best = { q: qs[i], r: r }; } catch (e) { /* skip a failed run */ } i++; next(); }, 20);
+                if (i >= cs.length || (best && best.r.ok && i >= cs.length)) {
+                  if (!best) { st.className = 'status bad'; st.textContent = 'None of the settings flew.'; return; }
+                  A.qMax = best.c.qMax / 1000; A.kick = best.c.kick; A.maxG = best.c.maxG; App.saveState(); changed();
+                  show(best.r, 'Best of ' + cs.length + ' guidance settings: pressure limit ' + A.qMax + ' kPa, kick-over ' + (A.kick ? A.kick + '°' : 'altitude schedule') + ', acceleration limit ' + A.maxG + ' g (kept in the boxes above).'); st.textContent = ''; return;
+                }
+                const c = cs[i];
+                st.className = 'status'; st.textContent = 'Trying ' + (i + 1) + ' of ' + cs.length + ' (' + c.qMax / 1000 + ' kPa' + (c.kick ? ', kick ' + c.kick + '°' : '') + ')…';
+                setTimeout(() => { try { const r = run(c.qMax / 1000, c.kick, c.maxG); if (!best || Sim.score(r) > Sim.score(best.r)) best = { c: c, r: r }; } catch (e) { /* skip a failed run */ } i++; next(); }, 20);
               };
               next();
-            } }, 'Search the best pressure limit'), st),
+            } }, 'Search the best guidance'), st),
           res,
           h('p', { class: 'hint' }, 'A two-dimensional point-mass flight with the aerodynamics, thrust, intakes and fuel of the sections above; the body turns under it and the launch goes east. The guidance is a simple one (hold the dynamic pressure on the way up, switch a multi-mode engine to its own oxidiser when the air stops helping, coast to the top, burn level), so a good pilot can beat it. Stages fire in the order of the craft file (the next one when every lit engine has run dry, or at once when it only drops spent parts); engines draw from the tanks they can reach, highest priority first; no hot staging. No roll or yaw, no steering loop: the pitch surfaces are assumed to hold the trim, and the share of the flight where they could not is reported.')));
       }
 
+
+      // ---- parachutes ------------------------------------------------------------------------------------------
+      if (craft.parts.some((p) => /parachute/i.test(p.name)) && body.atmo > 0) {
+        const pc = Sim.parachute(craft, body, { fuel: s.fuel });
+        if (pc.ok) {
+          parts.push(h('div', { class: 'card' }, h('h3', {}, 'Parachutes on ' + body.name),
+            h('div', { class: 'scroll' }, h('table', {}, h('thead', {}, h('tr', {}, ['Height', 'Speed under the chutes m/s', 'Verdict'].map((t) => h('th', { text: t })))),
+              h('tbody', {}, pc.rows.map((r) => h('tr', {}, [km(r.alt), r.speed === null ? '–' : f1(r.speed), r.speed === null ? r.reason : r.speed <= 10 ? 'soft landing (about 10 m/s or less)' : r.speed <= 20 ? 'hard but usually survivable for the pod, legs and engines may break' : 'too fast'].map((x) => h('td', { text: x }))))))),
+            h('p', { class: 'hint' }, pc.chutes + ' parachute' + (pc.chutes > 1 ? 's' : '') + ' deployed fully, the whole craft at ' + f1(pc.mass) + ' t (the propellant left is the Fuel setting above). The rest of the craft drag is left out, so the speeds are a little high. Opening height, the slow semi-deployed stage and chute failure above their safe speed are not modelled.')));
+        }
+      }
 
       // ---- entry from orbit ------------------------------------------------------------------------------------
       {

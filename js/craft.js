@@ -16,7 +16,10 @@
   const G0 = 9.80665;
   const byId = {};
   for (const p of CD.parts) { byId[p.id] = p; byId[p.id.replace(/\./g, '_')] = p; }
-  const part = (id) => byId[id] || byId[String(id).replace(/\./g, '_')];
+  // old part names that the game still loads from its deprecated folder (stock craft such as Kerbal X use them); the numbers that matter here
+  // (mass, cost, thrust, Isp) are those of the current part of the same name
+  const OLD = { microEngine: 'microEngine_v2', engineLargeSkipper: 'engineLargeSkipper_v2', RCSBlock: 'RCSBlock_v2', 'liquidEngine1-2': 'liquidEngineMainsail_v2', toroidalFuelTank: 'externalTankToroid' };
+  const part = (id) => byId[id] || byId[String(id).replace(/\./g, '_')] || (OLD[id] ? byId[OLD[id]] : undefined);
   /** Teach the module parts read from mod .cfg files (Parsers.parsePartCfg): they are looked up like the stock ones. Stock ids are never replaced. */
   function addParts(map) {
     let n = 0;
@@ -63,11 +66,12 @@
       }
       const pd = n.children.find((c) => c.name === 'PARTDATA');
       return {
-        pid: val(n, 'persistentId'), tpers: pd ? val(pd, 'tpersID') : undefined, sepI: num(val(n, 'sepI'), -1), resPri: num(val(n, 'resPri'), 0),
+        pid: val(n, 'persistentId'), uid: cut > 0 ? full.slice(cut + 1) : undefined, tpers: pd ? (val(pd, 'tpersID') !== undefined ? val(pd, 'tpersID') : val(pd, 'tgt')) : undefined, sepI: num(val(n, 'sepI'), -1), resPri: num(val(n, 'resPri'), 0),
         name: name, istg: num(val(n, 'istg'), -1), dstg: num(val(n, 'dstg'), -1), res: res, thrust: thrust,
         pos: vec(val(n, 'pos')), rot: vec(val(n, 'rot'), [0, 0, 0, 1]),   // position (m) and rotation (quaternion x, y, z, w) in the craft's own frame
         extra: n.children.filter((c) => c.name === 'MODULE').map((m) => m.vals.reduce((o, v) => { if (!(v[0] in o)) o[v[0]] = v[1]; return o; }, {})),
-        modCost: num(val(n, 'modCost'), 0), modMass: num(val(n, 'modMass'), 0),
+        modCost: num(val(n, 'modCost'), 0), modMass: num(val(n, 'modMass'), 0),   // modMass of a fairing is the mass of its panels
+        fairing: (function () { const m = n.children.find((c) => c.name === 'MODULE' && val(c, 'name') === 'ModuleProceduralFairing'); return m ? m.children.filter((c) => c.name === 'XSECTION').map((x) => [num(val(x, 'h'), 0), num(val(x, 'r'), 0)]) : null; })(),
         links: n.vals.filter((p) => p[0] === 'link').map((p) => index[p[1]]).filter((x) => x !== undefined),
         sym: n.vals.filter((p) => p[0] === 'sym').map((p) => index[p[1]]).filter((x) => x !== undefined),
         attN: n.vals.filter((p) => p[0] === 'attN').map((p) => p[1]),
@@ -88,7 +92,10 @@
     // a fuel duct sits on one part (its parent) and names the part at its far end by persistent id: the parent feeds that part
     const byPid = {};
     parts.forEach((p, i) => { if (p.pid !== undefined) byPid[p.pid] = i; });
-    parts.forEach((p) => { p.target = p.db && p.db.fuelLine && p.tpers !== undefined && byPid[p.tpers] !== undefined ? byPid[p.tpers] : -1; });
+    // old craft files name the far end by the id after the part name (PARTDATA tgt) instead of a persistent id
+    const byUid = {};
+    parts.forEach((p, i) => { if (p.uid !== undefined) byUid[p.uid] = i; });
+    parts.forEach((p) => { p.target = p.db && p.db.fuelLine && p.tpers !== undefined ? (byPid[p.tpers] !== undefined ? byPid[p.tpers] : byUid[p.tpers] !== undefined ? byUid[p.tpers] : -1) : -1; });
     // which part hangs on which attachment node: "attN = bottom,<part id>_<persistent id>_<positions...>"; part ids can contain
     // underscores, so match the longest known id that starts the value
     parts.forEach((p) => {

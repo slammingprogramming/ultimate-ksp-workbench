@@ -14,9 +14,9 @@
  * weight) and the charge from the motors' rates.
  */
 (function (root, factory) {
-  if (typeof module === 'object' && module.exports) module.exports = factory(require('./landing.js'), require('./data.js'), require('./flight-data.js'), require('./craft.js'));
-  else root.KSPRover = factory(root.KSPLanding, root.KSPData, root.KSPFlightData, root.KSPCraft);
-})(typeof self !== 'undefined' ? self : this, function (Land, Data, FD, Craft) {
+  if (typeof module === 'object' && module.exports) module.exports = factory(require('./landing.js'), require('./data.js'), require('./flight-data.js'), require('./craft.js'), require('./aero.js'));
+  else root.KSPRover = factory(root.KSPLanding, root.KSPData, root.KSPFlightData, root.KSPCraft, root.KSPAero);
+})(typeof self !== 'undefined' ? self : this, function (Land, Data, FD, Craft, Aero) {
   'use strict';
 
   const GW = Land.GW, GH = Land.GH, N = GW * GH;
@@ -84,6 +84,52 @@
    * speed(slopeDeg) (m/s), ec(slopeDeg) (charge a second at that speed), wheels, driven, mass, warnings } or { ok: false, reason }.
    * craft = Craft.parseCraft(...); body = { gm, radius } or a gravity as opts.g (m/s2). opts: rolling (default 0.02), wheelMass (counts the craft as saved).
    */
+  /**
+   * Static tipping angles from the wheels: the ground-contact points (wheel centres less one radius along the craft's up) make a support polygon; the centre of mass
+   * projected on the ground has to stay inside it. For each edge the craft tips when the slope under it tilts the centre of mass past that edge: tan(angle) = distance
+   * to the edge / height of the centre of mass above the contact plane. Returns { ok, climb (nose up), descend (nose down), side (across the slope), height (m), track (m),
+   * wheelbase (m) } in degrees, or { ok: false, reason }. Static only: speed, bumps and braking make it worse.
+   */
+  function tipping(craft, opts) {
+    opts = opts || {};
+    const model = Aero.build(craft, { forward: opts.forward, up: opts.up });
+    const f = model.f, u = model.u;
+    const dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+    const r = [f[1] * u[2] - f[2] * u[1], f[2] * u[0] - f[0] * u[2], f[0] * u[1] - f[1] * u[0]];
+    const pts = [];
+    for (const p of craft.parts) {
+      const fd = p.db && FD.parts[p.db.id];
+      if (!fd || !fd.wheel) continue;
+      const base = fd.wheel.find((w) => w.kind === 'base');
+      if (!base || !base.radius || (/LEG/i.test(String(base.type || '')) && !fd.wheel.find((w) => w.kind === 'motor'))) continue;
+      pts.push({ x: dot(p.pos, f), y: dot(p.pos, r), z: dot(p.pos, u) - base.radius });
+    }
+    if (pts.length < 3) return { ok: false, reason: 'Fewer than three wheels.' };
+    const cm = Aero.ready(model, model.fuel).cm, cx = dot(cm, f), cy = dot(cm, r), cz = dot(cm, u);
+    // the contact plane: the mean height of the wheels (a rover with sprung wheels sits level)
+    const z0 = pts.reduce((a, p) => a + p.z, 0) / pts.length, h = cz - z0;
+    if (h <= 0.01) return { ok: false, reason: 'The centre of mass is not above the wheels (check the orientation of the craft).' };
+    // convex hull (monotone chain)
+    const P = pts.map((p) => [p.x, p.y]).sort((a, b) => a[0] - b[0] || a[1] - b[1]);
+    const cross = (o, a, b) => (a[0] - o[0]) * (b[1] - o[1]) - (a[1] - o[1]) * (b[0] - o[0]);
+    const lo = [], up = [];
+    for (const p of P) { while (lo.length >= 2 && cross(lo[lo.length - 2], lo[lo.length - 1], p) <= 0) lo.pop(); lo.push(p); }
+    for (const p of P.slice().reverse()) { while (up.length >= 2 && cross(up[up.length - 2], up[up.length - 1], p) <= 0) up.pop(); up.push(p); }
+    const hull = lo.slice(0, -1).concat(up.slice(0, -1));
+    if (hull.length < 3) return { ok: false, reason: 'The wheels are in a line: the craft would fall over sideways.' };
+    let climb = 90, descend = 90, side = 90;
+    for (let i = 0; i < hull.length; i++) {
+      const a = hull[i], b = hull[(i + 1) % hull.length];
+      let nx = b[1] - a[1], ny = -(b[0] - a[0]);                                   // outward normal for a counter-clockwise hull
+      const L = Math.hypot(nx, ny); if (L < 1e-9) continue; nx /= L; ny /= L;
+      const d = -((cx - a[0]) * nx + (cy - a[1]) * ny);                           // distance of the centre of mass inside the edge
+      const ang = Math.atan2(Math.max(0, d), h) / DEG;
+      if (Math.abs(nx) >= Math.abs(ny)) { if (nx < 0) climb = Math.min(climb, ang); else descend = Math.min(descend, ang); } else side = Math.min(side, ang);
+    }
+    const xs = pts.map((p) => p.x), ys = pts.map((p) => p.y);
+    return { ok: true, climb: climb, descend: descend, side: side, height: h, wheelbase: Math.max(...xs) - Math.min(...xs), track: Math.max(...ys) - Math.min(...ys) };
+  }
+
   function vehicle(craft, body, opts) {
     opts = opts || {};
     const g = opts.g || (body.gm / (body.radius * body.radius));
@@ -120,7 +166,13 @@
     const warnings = [];
     if (wheels.length < 3) warnings.push('Fewer than three wheels: the craft would tip over.');
     if (driven.length < wheels.length) warnings.push((wheels.length - driven.length) + ' wheel(s) carry weight but have no motor.');
-    return { ok: true, top: speed(0), maxSlope: maxSlope, speed: speed, ec: ec, wheels: wheels.length, driven: driven.length, mass: mass, g: g, force0: force(0, 0), cap: vcap, warnings: warnings };
+    let tip = null;
+    try { tip = tipping(craft, opts); } catch (e) { tip = { ok: false, reason: e.message }; }
+    if (tip && tip.ok) {
+      if (tip.climb < maxSlope) { warnings.push('It would tip over backwards on a slope above about ' + tip.climb.toFixed(0) + '° (the traction would allow ' + maxSlope.toFixed(0) + '°): the slope limit is lowered to that.'); maxSlope = tip.climb; }
+      if (tip.side < 20) warnings.push('It tips over sideways on a cross slope of about ' + tip.side.toFixed(0) + '°: keep to ground that is flat across the route.');
+    }
+    return { ok: true, tip: tip, top: speed(0), maxSlope: maxSlope, speed: speed, ec: ec, wheels: wheels.length, driven: driven.length, mass: mass, g: g, force0: force(0, 0), cap: vcap, warnings: warnings };
   }
 
   /**
@@ -229,5 +281,5 @@
 
   const bodies = () => Land.bodies().filter((n) => { const b = Land.body(n); return b && b.hasHeight; });
 
-  return { plan: plan, vehicle: vehicle, minSlope: minSlope, reachable: reachable, field: field, bodies: bodies, MODES: MODES };
+  return { tipping: tipping, plan: plan, vehicle: vehicle, minSlope: minSlope, reachable: reachable, field: field, bodies: bodies, MODES: MODES };
 });

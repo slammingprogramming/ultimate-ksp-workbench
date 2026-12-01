@@ -221,3 +221,32 @@ test('propellers: the best-pitch mode never gives less forward thrust than a fix
     for (const p of [5, 20, 45]) assert.ok(best >= Aero.thrust(Aero.build(c, { blade: p }), a, V, 1, 0).f - 1e-6, 'V ' + V + ' pitch ' + p);
   }
 });
+
+test('turn: the instant load factor is above the sustained one, the rate grows with it and a roll to 60 degrees takes a finite time', () => {
+  const m = Aero.build(jet(2), {});
+  const t = Aero.turn(m, KERBIN, 3000, 200, {});
+  assert.ok(t.ok, t.reason);
+  assert.ok(t.instant.n >= t.sustained.n && t.sustained.n >= 1, JSON.stringify([t.instant.n, t.sustained.n]));
+  assert.ok(t.instant.rate > 0 && t.instant.radius > 0 && t.instant.bank > 0 && t.instant.bank < 90);
+  assert.ok(t.rollTime60 > 0 && isFinite(t.rollTime60));
+});
+
+test('rotor control: a quad of blades at the hover gives roll and pitch authority; a single rotor leaves its torque unbalanced', () => {
+  const q = (deg) => [0, Math.sin((deg * Math.PI) / 360), 0, Math.cos((deg * Math.PI) / 360)];
+  const parts = [{ part: 'mk1pod.v2', pos: [0, 0, 0], rot: [0, 0, 0, 1], link: [1] }, { part: 'rotor.03s', pos: [0, 0.8, 0], rot: [0, 0, 0, 1], link: [2, 3, 4, 5] }];
+  [0, 90, 180, 270].forEach((d) => parts.push({ part: 'largeFanBlade', pos: [0.4 * Math.cos((d * Math.PI) / 180), 1.2, 0.4 * Math.sin((d * Math.PI) / 180)], rot: q(d) }));
+  const m = Aero.build(Craft.parseCraft(craftText(parts)), {});
+  const rc = Aero.rotorControl(m, KERBIN, 0, {});
+  assert.ok(rc && rc.rotors === 1 && rc.total > 0, JSON.stringify(rc && [rc.rotors, rc.total]));
+  assert.ok(rc.imbalance > 0.9 && !rc.balanced, 'one rotor puts its whole torque on the airframe');
+});
+
+test('parachutes: the deployed chute slows the craft, more at sea level than high up', () => {
+  const parts = [{ part: 'mk1pod.v2', pos: [0, 0, 0], link: [1] }, { part: 'parachuteSingle', pos: [0, 0.7, 0] }];
+  const m = Aero.build(Craft.parseCraft(craftText(parts)), { chutes: true });
+  const lo = Aero.chuteSpeed(m, KERBIN, 0, {}), hi = Aero.chuteSpeed(m, KERBIN, 5000, {});
+  assert.ok(lo && lo.chutes === 1 && lo.speed > 2 && lo.speed < 40, JSON.stringify(lo));
+  assert.ok(hi.speed > lo.speed, 'thinner air, faster fall');
+  const none = Aero.build(Craft.parseCraft(craftText([{ part: 'mk1pod.v2' }])), { chutes: true });
+  assert.strictEqual(Aero.chuteSpeed(none, KERBIN, 0, {}), null);
+});

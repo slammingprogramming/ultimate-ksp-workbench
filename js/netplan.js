@@ -378,6 +378,29 @@
     return { rows: rows, matches: found.matches, hasHeight: found.hasHeight };
   }
 
+  /**
+   * How well a rover on a route stays in touch: up to `count` points are taken along the route (a point list [{ lat, lon }]), a landed node with the rover's antenna
+   * power is put on each, and the simulator scans a day or so of the body's rotation (at least) against the relays in P.relays and the ground stations. Generator (time-sliced
+   * by the caller); returns { rows: [{ k, lat, lon, uptime }], mean, worst, gaps: [index of the points under 50% uptime] }.
+   * P: { world, lookup, settings, relays, t0, minSignal }; opt: { power (the rover antenna's own power), count (default 12) }.
+   */
+  function* routeLink(P, bodyId, points, opt) {
+    opt = opt || {};
+    const b = P.world.index.get(bodyId);
+    if (!b || !points || !points.length) return { rows: [], mean: 0, worst: 0, gaps: [] };
+    const count = Math.max(2, Math.min(opt.count || 12, points.length));
+    const pick = [];
+    for (let i = 0; i < count; i++) pick.push(points[Math.round((i * (points.length - 1)) / (count - 1))]);
+    const nodes = (P.relays || []).map((n) => Object.assign(clone(n), { tracked: false, planned: false }));
+    pick.forEach((r, i) => nodes.push({ id: 'route:' + i, name: 'route ' + i, tracked: true, loc: { type: 'landed', body: bodyId, lat: r.lat, lon: r.lon, alt: 0 }, antennas: [], powerOverride: { own: opt.power || 5e5, relay: opt.power || 5e5 } }));
+    const sim = Sim.createSim({ world: P.world, lookup: P.lookup, settings: Object.assign({}, P.settings, { minSignal: P.minSignal || 0 }), nodes: nodes, trajectory: { t0: P.t0, horizon: 30 * Data.DAY } });
+    const dt = Math.max(60, sim.suggestStep(12));
+    const span = Math.min(20 * Data.DAY, Math.max(2 * Data.DAY, (b.rotPeriod || Data.DAY) * 1.05));
+    const res = yield* Pl.runScan(sim, P.t0, P.t0 + span, dt, true);
+    const rows = pick.map((r, i) => ({ k: i, lat: r.lat, lon: r.lon, uptime: (res.sources.find((s) => s.name === 'route ' + i) || { uptime: 0 }).uptime }));
+    return { rows: rows, mean: rows.reduce((a, r) => a + r.uptime, 0) / rows.length, worst: Math.min(...rows.map((r) => r.uptime)), gaps: rows.filter((r) => r.uptime < 0.5).map((r) => r.k) };
+  }
+
   /* ---------- earning the money and the science ---------- */
 
   /**
@@ -428,6 +451,6 @@
   return {
     KINDS: KINDS, TERRAIN: TERRAIN, POWER_NEED: POWER_NEED, loadout: loadout, siteNodes: siteNodes, autoStage: autoStage,
     antennaStatus: antennaStatus, unlockCost: unlockCost, busCost: busCost, relayCost: relayCost, planGen: planGen, runSync: Pl.runSync,
-    highGround: highGround, stationOptions: stationOptions, landerBudget: landerBudget, mining: mining, baseCandidates: baseCandidates, earnTable: earnTable, fundingCheck: fundingCheck,
+    highGround: highGround, stationOptions: stationOptions, landerBudget: landerBudget, mining: mining, baseCandidates: baseCandidates, routeLink: routeLink, earnTable: earnTable, fundingCheck: fundingCheck,
   };
 });
