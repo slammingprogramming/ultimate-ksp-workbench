@@ -26,6 +26,8 @@ career saves.
 | [Landing](landing.md) | find landing sites by tilt, latitude, height and biome; science and Breaking Ground planning for a site |
 | [Game settings and mods](settings-and-mods.md) | set difficulty and the Tracking Station, enable antenna packs, import mod antennas and planet packs |
 | [Translations](translations.md) | use the interface in Spanish, German, French, Portuguese or Japanese; what is translated; how to correct or add a language |
+| [Coverage](coverage.md) | see which parts of the game the workbench models and what is next |
+| [Calibration](calibration.md) | what the flight model has been checked against, and what outside data exists |
 | [FAQ and troubleshooting](faq.md) | fix "the calculator says it works but the game disagrees" and similar |
 
 ## How it works

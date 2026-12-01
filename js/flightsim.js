@@ -383,7 +383,12 @@
         const floor = top + (opts.floorKm === undefined ? -20 : opts.floorKm) * 1000;
         const weak = opts.weak !== false && aT < gEff && s.alt > floor && vt > 0.3 * Math.sqrt(mu / s.b.r);
         phT = thr === 0 || weak ? Math.atan2(vr, vt) : Math.asin(clamp((gEff + vGain * (vrDes - vr)) / aT, -0.35, 1));
+        // a pilot does not point the engines far above the path to chase an altitude: the speed has to come first (the path then bends up by itself), so once it has real speed (a third of the circular speed) in thin air (under 8 kPa) the nose stays within `lead` degrees of the velocity
+        if (thr > 0 && !weak && opts.lead !== 0 && vt > 0.3 * Math.sqrt(mu / s.b.r) && s.q < (opts.leadQ || 8000)) phT = Math.min(phT, Math.atan2(vr, vt) + (opts.lead === undefined ? 25 : opts.lead) * DEG);
       }
+
+      // a flight-path programme given by the caller (an optimiser's trial or a pilot's script): opts.program(t, state) returns the path angle to hold (rad) or null
+      if (opts.program && pad && !ground) { const g = opts.program(t, s); if (g !== null && g !== undefined) { gcmd = g; thr = 1; } }
 
       // engine mode: stay on air while it carries the craft, then switch (or end if there is no closed cycle). "Carries" = the craft is still gaining
       // energy (speed squared over two plus gravity times height); when that stops for 20 s the air engines have given what they have.

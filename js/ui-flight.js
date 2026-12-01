@@ -221,12 +221,13 @@
             h('div', { class: 'scroll' }, h('table', {}, h('tbody', {}, [
               ['Rotors that lift', String(rc.rotors)],
               ['Torque on the airframe', rc.balanced ? 'balanced: the counter-rotating rotors cancel (' + f1(rc.net) + ' of ' + f1(rc.total) + ' kN·m)' : 'NOT balanced: ' + f1(rc.net) + ' kN·m is left over (' + Math.round(rc.imbalance * 100) + '% of the total), the craft spins the other way unless a tail rotor, a rudder or counter-rotating blades take it'],
+              rc.blades ? ['Blade control at full stick (the game\'s own rule)', ['pitch', 'roll', 'yaw'].map((k) => k + ': ' + (rc.blades.axes[k].mode === 'none' ? 'none' : rc.blades.axes[k].mode + ', ' + f0(rc.blades.axes[k].accel) + ' °/s²')).join('; ') + (rc.blades.rotorsIgnoring ? ' (' + rc.blades.rotorsIgnoring + ' blades have pitch, roll and yaw switched off: propeller and fan blades; they only follow the rotor speed and the blade pitch you set)' : '')] : null,
               ['Roll from ±' + rc.dp + '° of differential pitch', f0(rc.roll.accel) + ' °/s²'],
               ['Pitch from ±' + rc.dp + '° of differential pitch', f0(rc.pitch.accel) + ' °/s²'],
               ['Yaw from ±' + rc.dp + '° of differential pitch', f0(rc.yaw.accel) + ' °/s²'],
               rc.tail ? ['Tail rotor (' + rc.tail.rotors + ' not pointing up)', f1(rc.tail.thrust) + ' kN of thrust at the hover pitch; ±' + rc.dp + '° of its pitch turns the craft at ' + f0(rc.tail.accel) + ' °/s²'] : null,
             ].map((r) => h('tr', {}, h('th', { text: r[0] }), h('td', { text: r[1] })))))),
-            h('p', { class: 'hint' }, 'The blade pitch of the rotors on one side raised and the other lowered by the same amount (collective stays at the hover pitch). The game has no cyclic pitch, no flapping and no blade dynamics (the rotors are servos with lifting blades, found by reading the code of the game), so there is nothing of that kind to model; a rotor that does not point up is a tail rotor.')));
+            h('p', { class: 'hint' }, 'The blade pitch of the rotors on one side raised and the other lowered by the same amount (collective stays at the hover pitch). The game does have a cyclic: each helicopter blade turns by its control range x authority x the stick x a share worked out from where the blade is (cyclic when its own torque about the hub beats the offset of the hub from the centre of mass, collective otherwise, none about the axis of the rotor itself); that is the "blade control" row. It has no flapping and no blade stall; a rotor that does not point up is a tail rotor.')));
         }
       }
 
@@ -237,7 +238,7 @@
             h('tbody', {}, re.rows.map((r) => r.ok
               ? h('tr', {}, [f0(r.V), f1(r.pitch), f1(r.alpha), f1(r.thrust), f1(r.drag), Math.round(r.torqueShare * 100) + '%' + (r.torqueShare > 1.001 || r.limited ? ' (rpm held down)' : ''), f1(r.ec)].map((x) => h('td', { text: x })))
               : h('tr', {}, h('td', { text: f0(r.V) }), h('td', { colspan: 6, text: r.reason })))))),
-          h('p', { class: 'hint' }, 'Level flight at each speed: the blade pitch (collective) and the forward tilt of the whole craft that carry the weight and balance the drag, rotors at their set speed. ' + (re.vmax ? 'Fastest row that the motors can hold: ' + f0(re.vmax) + ' m/s. ' : '') + 'No cyclic, no tail rotor, no flapping or retreating-blade stall, so treat the top speed as an upper bound.')));
+          h('p', { class: 'hint' }, 'Level flight at each speed: the blade pitch (collective) and the forward tilt of the whole craft that carry the weight and balance the drag, rotors at their set speed. ' + (re.vmax ? 'Fastest row that the motors can hold: ' + f0(re.vmax) + ' m/s. ' : '') + 'No flapping or retreating-blade stall, and the cyclic is only counted for control, not for trim, so treat the top speed as an upper bound.')));
       }
 
       // ---- ascent to orbit ---------------------------------------------------------------------------------------

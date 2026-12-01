@@ -756,7 +756,7 @@
 
   /** A rotor craft in level forward flight: for a speed, the collective (blade pitch) and the forward tilt of the craft that carry the weight and balance the drag, with
    *  the rotors at their set speed. Returns { ok, pitch, alpha (negative = nose down), torqueShare (blade torque over what the motors give), ec, rpm, thrust } or
-   *  { ok: false, reason }. Not a flight-dynamics model: no cyclic, no tail rotor, no flapping; the blades are averaged round the circle. */
+   *  { ok: false, reason }. Not a flight-dynamics model: no flapping and the cyclic is not used for trim; the blades are averaged round the circle. */
   function rotorLevel(model, body, alt, V, opts) {
     opts = opts || {};
     const mp = ready(model, opts.fuel === undefined ? model.fuel : opts.fuel);
@@ -822,6 +822,63 @@
     return { ok: true, instant: pack(nMax), sustained: pack(nSus), rollTime60: 2 * Math.sqrt((60 * rad) / accel), rollAccel: la.accel.roll, V: V, alt: alt };
   }
 
+  /** What the game does with the stick on a rotor blade (ModuleControlSurface.RotatingCtrlSurfaceUpdate, read from the code; the labels "cyclic", "collective" and "none" are the
+   *  game's own words for it). Each blade turns by range x authority x 0.01 x input x (its share for that axis), plus its deploy angle:
+   *  - an axis along the rotor's own axis: none (a lone rotor cannot yaw the craft by its blade pitch);
+   *  - otherwise the torque of the blade's lift about the hub (the arm from the hub to the blade's centre of lift, crossed with the lift) is compared with the torque the hub's
+   *    distance from the centre of mass gives about that axis: when the first is larger the blade gets the normalised component of its own torque (cyclic: the blade's pitch
+   *    follows where it is in the turn); when the hub offset wins the blade gets plus or minus one by the side of the centre of mass it is on (collective, so a quadcopter
+   *    changes the pitch of whole rotors).
+   *  Here: for each rotor whose blades answer to the controls (the helicopter blades; the propeller and fan blades have all three switched off), the torque a full stick gives on
+   *  each axis, averaged round the turn, and the mode it works in. Returns { axes: { pitch, roll, yaw: { accel (deg/s^2), mode, moment } }, rotors } or null. */
+  function bladeControl(model, hv, run, cm, I, dp, up) {
+    const rotors = model.rotors.filter((r) => r.blades.length);
+    const axes = [['pitch', model.r, I.pitch], ['roll', model.f, I.roll], ['yaw', up, I.yaw]];
+    const out = { pitch: { moment: 0, modes: {} }, roll: { moment: 0, modes: {} }, yaw: { moment: 0, modes: {} } };
+    let any = false, ignored = 0;
+    for (const rt of rotors) {
+      const es = rt.blades.map((bi) => model.byIndex[bi]).filter(Boolean);
+      const usable = es.filter((e) => { const l = e.fd.lift.find((x) => x.disp); return l && l.range && !(l.noPitch && l.noRoll && l.noYaw); });
+      if (!usable.length) { ignored += es.length; continue; }
+      const hi = run(rt, hv.hoverPitch + dp), lo = run(rt, hv.hoverPitch - dp);
+      const dF = mul(sub(hi.F, lo.F), 1 / (2 * dp));                       // the change of the rotor's force for one degree of blade pitch (kN)
+      const kN = len(dF);
+      if (!(kN > 0)) continue;
+      const L = unit(dF), k = kN / es.length;                               // per blade
+      const hubArm = sub(rt.pos, cm), v8 = cross(hubArm, L);
+      const radial = (P0) => { const d = sub(P0, rt.pos); return sub(d, mul(rt.axis, dot(d, rt.axis))); };
+      for (const [key, ax] of axes) {
+        const along = Math.abs(dot(rt.axis, ax)) >= 0.9962;                 // the axis is the rotor's own axis: no blade control
+        if (along) { out[key].modes.none = (out[key].modes.none || 0) + 1; continue; }
+        let sum = 0, nPh = 12, cyc = 0, col = 0;
+        for (let ph = 0; ph < nPh; ph++) {
+          for (const e of usable) {
+            const l = e.fd.lift.find((x) => x.disp);
+            if ((key === 'pitch' && l.noPitch) || (key === 'roll' && l.noRoll) || (key === 'yaw' && l.noYaw)) continue;
+            const rc = rotAbout(radial(e.col), rt.axis, (360 * ph) / nPh + (360 * es.indexOf(e)) / es.length);
+            const v7 = cross(rc, L), a7 = dot(v7, ax), a8 = dot(v8, ax), m7 = len(v7);
+            let comp;
+            if (m7 > Math.abs(a8)) { comp = m7 > 0 ? a7 / m7 : 0; cyc++; }
+            else { const m8 = len(v8); comp = m8 > 0 && Math.abs(a8 / m8) >= 0.01 ? Math.sign(a8) : 0; col++; }
+            const dMax = l.range * (l.auth === undefined ? 100 : l.auth) * 0.01;      // degrees of blade pitch at full stick
+            sum += k * dMax * comp * dot(cross(add(hubArm, rc), L), ax);
+          }
+        }
+        out[key].moment += sum / nPh;
+        const m = cyc > col ? 'cyclic' : 'collective';
+        out[key].modes[m] = (out[key].modes[m] || 0) + 1;
+        any = true;
+      }
+    }
+    if (!any && !ignored) return null;
+    const deg = 180 / Math.PI, res = { rotorsIgnoring: ignored, axes: {} };
+    for (const [key, , Iz] of axes) {
+      const o = out[key], modes = Object.keys(o.modes).sort((a, b) => o.modes[b] - o.modes[a]);
+      res.axes[key] = { moment: Math.abs(o.moment), accel: (Math.abs(o.moment) / Math.max(1e-9, Iz)) * deg, mode: modes.length ? modes[0] : 'none' };
+    }
+    return res;
+  }
+
   /** A helicopter's yaw and differential control at the hover: the torque the rotors put on the airframe (signed by the way each spins; counter-rotating rotors cancel),
    *  how much is left over, and what a change of blade pitch of `dp` degrees (default 2) on one side against the other can do about roll, pitch and yaw. */
   function rotorControl(model, body, alt, opts) {
@@ -859,7 +916,8 @@
       }
       tail = { rotors: side.length, thrust: T0, moment: My, accel: (My / Math.max(1e-9, I.yaw)) * deg };
     }
-    return { tail: tail, rotors: rows.length, net: net, total: total, imbalance: total > 0 ? Math.abs(net) / total : 0, balanced: total > 0 && Math.abs(net) / total < 0.05,
+    const blades = bladeControl(model, hv, run, cm, I, dp, up);
+    return { blades: blades, tail: tail, rotors: rows.length, net: net, total: total, imbalance: total > 0 ? Math.abs(net) / total : 0, balanced: total > 0 && Math.abs(net) / total < 0.05,
       roll: { moment: Mroll, accel: (Mroll / Math.max(1e-9, I.roll)) * deg }, pitch: { moment: Mpitch, accel: (Mpitch / Math.max(1e-9, I.pitch)) * deg }, yaw: { moment: Math.abs(Myaw), accel: (Math.abs(Myaw) / Math.max(1e-9, I.yaw)) * deg }, dp: dp, hoverPitch: hv.hoverPitch };
   }
 

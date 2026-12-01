@@ -241,6 +241,21 @@ test('rotor control: a quad of blades at the hover gives roll and pitch authorit
   assert.ok(rc.imbalance > 0.9 && !rc.balanced, 'one rotor puts its whole torque on the airframe');
 });
 
+test('blade control: helicopter blades answer to the stick with a cyclic about the horizontal axes and nothing about the rotor axis; fan blades ignore it', () => {
+  const q = (deg) => [0, Math.sin((deg * Math.PI) / 360), 0, Math.cos((deg * Math.PI) / 360)];
+  const make = (blade) => {
+    const parts = [{ part: 'mk1pod.v2', pos: [0, 0, 0], rot: [0, 0, 0, 1], link: [1] }, { part: 'rotor.03s', pos: [0, 0.8, 0], rot: [0, 0, 0, 1], link: [2, 3, 4, 5] }];
+    [0, 90, 180, 270].forEach((d) => parts.push({ part: blade, pos: [0.4 * Math.cos((d * Math.PI) / 180), 1.2, 0.4 * Math.sin((d * Math.PI) / 180)], rot: q(d) }));
+    return Aero.rotorControl(Aero.build(Craft.parseCraft(craftText(parts)), {}), KERBIN, 0, {});
+  };
+  const heli = make('mediumHeliBlade'), fan = make('largeFanBlade');
+  assert.ok(heli && heli.blades, 'a helicopter rotor has blade control');
+  assert.strictEqual(heli.blades.axes.yaw.mode, 'none', 'nothing about the rotor axis');
+  assert.ok(heli.blades.axes.pitch.accel > 0 && heli.blades.axes.roll.accel > 0, JSON.stringify(heli.blades));
+  assert.ok(['cyclic', 'collective'].includes(heli.blades.axes.roll.mode));
+  assert.ok(fan && fan.blades && fan.blades.rotorsIgnoring > 0 && fan.blades.axes.pitch.accel === 0, 'fan blades have pitch, roll and yaw switched off');
+});
+
 test('parachutes: the deployed chute slows the craft, more at sea level than high up', () => {
   const parts = [{ part: 'mk1pod.v2', pos: [0, 0, 0], link: [1] }, { part: 'parachuteSingle', pos: [0, 0.7, 0] }];
   const m = Aero.build(Craft.parseCraft(craftText(parts)), { chutes: true });

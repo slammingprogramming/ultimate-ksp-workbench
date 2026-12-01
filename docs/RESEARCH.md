@@ -373,9 +373,9 @@ Sources: IL of `ModuleLiftingSurface`, `ModuleControlSurface`, `ModuleEngines`, 
 * The wheel friction numbers (`frictionAdherent` 0.3, `frictionPeak` 1.5 at slip `peakStart` 3, `frictionLimit` 1.3) are read from `ModuleWheelBase`; the model uses the peak. Rolling resistance is my assumption (2%).
 * Staging in the flight simulation reuses the rules of `Craft.stages` (decoupler node, tank priority `sepI*10+resPri`, no-crossfeed parts, fuel ducts, solid fuel in its own part).
 
-### Rotors have no cyclic (session 6, later)
+### Rotors DO have a cyclic (session 6, corrected 2026-12-01)
 
-A search of the whole disassembly of `Assembly-CSharp.dll` for "cyclic" finds nothing, and the rotor code is the robotic rotation servo plus ordinary lifting-surface blades, so a helicopter in the game steers with differential collective, tilt and tail rotors only.
+An earlier note here said the game has no cyclic because the word does not occur in the disassembly. That was wrong: the strings are in the localisation file (`#autoLOC_8003402 = cyclic`, `8003403 = collective`, `8003404 = none`, shown per axis as the blade's control state), and the logic is in `ModuleControlSurface.RotatingCtrlSurfaceUpdate` (read with ildump, `ModuleControlSurface` fields `rotatingControlInput`, `potentialBladeControlTorque`, `precessionControl`, `bladeUpdateInterval`). Per blade and axis: v7 = (blade centre of lift relative to the rotor axis, turned on by the angular velocity x dt) x lift direction; v8 = (rotor hub - centre of mass) x lift direction; about an axis within 5 degrees of the rotor axis the state is none; if |v7| > |v8 component| the share is v7's normalised component (cyclic) else ActionSign(v8 component, 0.01) (collective); deflection = range x (smoothed input . share) x authorityLimiter x 0.01, plus deployAngle if deploy is on, clamped to +-1.5 x range. `precessionControl` is never assigned in the code, so it is always false (the 90-degree phase branch is dead). Part configs: helicopter blades (small/medium/large) range 15, authority 20, no ignore flags; propeller and fan blades range 60, authority 5, pitch/yaw/roll all ignored. Lesson: grep the localisation `.cfg` files too, not only the dll.
 
 ### Ascent guidance: what pilots do (session 6, later)
 
