@@ -95,7 +95,7 @@
       career: { state: null, ledger: [], goals: [], body: 'Mun', nextId: 1, title: '', draft: null, open: {} },
       missions: { crafts: [], list: [], sel: 0, nextId: 1 },
       flight: { crafts: [], sel: 0, nextId: 1, body: 'Kerbin', alt: 3000, speed: 150, fuel: 1, mode: 'atmosphere', gear: 'up', blade: null, bladeMode: 'auto', rpm: null, ascent: { target: null, qMax: 25, kick: 0, maxG: 3.5, start: 'auto', stage: true }, descent: { orbit: null, pe: 30, fuel: 10, alpha: null, stop: 5 }, landing: { fuel: 20, alt: 70, brake: 0.4, obstacle: 15 }, takeoffPitch: 8, mu: 0.03 },
-      rover: { body: 'Mun', from: { lat: 0, lon: 0 }, to: { lat: 20, lon: 60 }, maxSlope: 15, mode: 'balanced', speed: 8, ec: 0, water: false, pick: 'from', vehicle: null, share: 70 },
+      rover: { body: 'Mun', from: { lat: 0, lon: 0 }, to: { lat: 20, lon: 60 }, maxSlope: 15, mode: 'balanced', speed: 8, ec: 0, water: false, rough: true, pick: 'from', vehicle: null, share: 70 },
       landing: { body: 'Mun', landTilt: 10, stayTilt: 5, share: 0.5, maxLat: 90, minAlt: null, maxAlt: null, dry: true, biomes: [], avoid: [], near: null, nearKm: 500, varietyKm: 100, rank: 'flat', pick: null, open: {},
         deploy: { counts: {}, level: 0, power: 1, engineer: 0, dish: 0, gain: null, impact: { mass: 5, speed: 550, km: null, done: 0 } } },
       netplan: { sites: [], nextId: 1, mode: 'stages', horizon: 1, target: 99.5, minSignal: 20, useCareer: true, launchFunds: 0, income: 0, incomeSci: 0, lastBody: 'Mun', place: { body: 'Mun', isp: 345, dry: 5, maxLat: 90, mine: { drill: 'RadialDrill', n: 2, abundance: null, engineer: 0, isru: 'ISRU' } } },

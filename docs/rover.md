@@ -32,7 +32,12 @@ The wheels that have a motor push with the torque the motor's curve gives at the
 
 ## What it cannot tell you
 
-* **Anything smaller than a cell.** The game adds noise (craters, hills, boulders, gullies) on top of its height map; none of it is in these numbers. Use the route to choose a corridor and your own eyes for the last stretch.
+* **Where the single bumps are.** The game adds noise (craters, hills, ridges) on top of its height map. Its noise settings are read from the game files, and for every cell the
+  slope of that noise over 10 metres is worked out (three percentiles, like the height-map slopes) and added to the regional slope: the ground tilts by the angle whose tangent is the
+  square root of the sum of the squares of the two tangents. So a cell that is flat on the height map but sits in the Dres hills is no longer taken for a billiard table, and the
+  Mun's median cell carries about 6 degrees of noise. The check box "add the terrain noise inside each cell" turns it off to compare. What is NOT known is where each bump is: the game seeds its
+  random tables when it starts (Unity's random generator), so the figures describe how rough a cell is, not which patch of it is the crater wall. The slope depends on the distance it is measured over
+  (a rover feels a few metres, the game's mesh is finer than 10 m only on the closest zoom), so the 10 m figure is a choice. Use the route to choose a corridor and your own eyes for the last stretch.
 * With the numbers set by hand, the speed rule (slower on steeper ground) and the risk weights are this tool's own assumptions, not game rules; wheel traction, power and your own driving decide the real speed.
 * **Staying in touch**: the card "Staying in touch along the route" puts a landed rover with the antenna power you set on 12 points along the route and scans one rotation of the body against the relays and ground stations of the Scenario tab; each point gets the share of time it is in touch. Stock CommNet has no terrain blocking, so a deep crater is not shadowed (a mod may).
 * No battery or solar simulation beyond the charge total, no night driving.

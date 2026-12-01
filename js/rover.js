@@ -7,8 +7,11 @@
  *
  * What the numbers are: each cell knows its mean height and the 25th, 50th and 90th percentile of the slope inside it, measured on the game's own height map
  * (see landing.js). So a cell with a median slope of 8 degrees and a 90th percentile of 20 has about one tenth of its ground steeper than 20 degrees. A route
- * through the cell is "safe" for a slope limit when little of it is steeper than the limit. The grid is regional: it cannot see a crater wall, a boulder field
- * or a gully that is smaller than a cell; the game adds that noise on top of the height map. So this plans corridors, and the last kilometres still need eyes.
+ * through the cell is "safe" for a slope limit when little of it is steeper than the limit. The grid is regional: it cannot see where a crater wall, a boulder field
+ * or a gully is. The game adds terrain noise on top of the height map, and js/rough-data.js holds, per cell, the slope of that noise over a short distance (10 m),
+ * computed from the game's own noise modules (see scripts/build-roughness-data.js); it is added to the regional slope (the two tilts add as the square root of the sum
+ * of the squares of their tangents), so a cell that is flat on the height map but covered in hills is no longer taken for a billiard table. The positions of the single
+ * bumps are not known (the game seeds its random tables at run time), so this plans corridors, and the last kilometres still need eyes.
  * The speed model (slower on steeper ground) is an assumption of this tool, not a game rule, unless a vehicle is given: then the speed and the steepest slope
  * come from the craft's own wheels (the motor's torque curve over the speed of the rim, the wheel radius, the traction the wheel's friction curve allows, the
  * weight) and the charge from the motors' rates.
@@ -52,14 +55,16 @@
     if (!b.hasHeight) return { error: name + ' has no height map in the game files (its terrain is made of noise), so slopes are not known here. Use the Landing tab for its biomes.' };
     const ocean = Land.OCEAN.indexOf(name) >= 0 && !(opts && opts.water);
     const risk = new Float32Array(N), alt = new Float32Array(N), water = new Uint8Array(N), q50 = new Float32Array(N), q90 = new Float32Array(N);
+    const rough = !(opts && opts.rough === false) && !!b.n50;           // add the slope of the game's terrain noise inside the cell to the regional slope
+    const comb = (x, y) => Math.atan(Math.hypot(Math.tan(x * DEG), Math.tan(y * DEG))) / DEG;
     for (let i = 0; i < N; i++) {
-      const sl = Land.slopes(b, i);
-      risk[i] = 1 - Land.flatShare(sl, maxSlope);
+      const sl = Land.slopes(b, i), ns = rough ? Land.noiseSlopes(b, i) : null;
+      risk[i] = 1 - Land.combinedShare(sl, ns, maxSlope);
       alt[i] = b.hMean[i];
-      q50[i] = sl.q50; q90[i] = sl.q90;
+      q50[i] = ns ? comb(sl.q50, ns.q50) : sl.q50; q90[i] = ns ? comb(sl.q90, ns.q90) : sl.q90;
       water[i] = ocean && b.hMean[i] <= 0 ? 1 : 0;
     }
-    return { body: b, risk: risk, alt: alt, water: water, q50: q50, q90: q90 };
+    return { body: b, risk: risk, alt: alt, water: water, q50: q50, q90: q90, rough: rough };
   }
 
   /** Time (s) to cross one step of dKm between cells a and b at the top speed vmax (m/s), and the speed factor: slower on steeper ground, with the macro grade between the

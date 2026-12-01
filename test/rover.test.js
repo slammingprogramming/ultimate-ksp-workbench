@@ -17,7 +17,7 @@ test('only bodies with a height map are offered', () => {
 test('every route starts at the start cell, ends at the goal cell and has steps of neighbouring cells', () => {
   const A = { lat: 0, lon: 0 }, B = { lat: 20, lon: 60 };
   for (const mode of Object.keys(Rover.MODES)) {
-    const r = Rover.plan('Mun', A, B, { maxSlope: 15, mode });
+    const r = Rover.plan('Mun', A, B, { maxSlope: 20, mode });     // with the terrain noise the safest route needs 18 degrees on this case
     assert.ok(r.ok, mode + ' ' + r.reason);
     const a = Land.cellAt(A.lat, A.lon), b = Land.cellAt(B.lat, B.lon);
     assert.deepStrictEqual([r.path[0].cx, r.path[0].cy], [a.cx, a.cy]);
@@ -115,4 +115,47 @@ test('tipping: a wide low rover tips later than a narrow one, and the climb limi
   assert.ok(Math.abs(t.wheelbase - 2) < 0.01 && Math.abs(t.track - 2) < 0.01, 'the wheels are 2 m apart both ways');
   const v = Rover.vehicle(c, KERBIN);
   assert.ok(v.maxSlope <= t.climb + 1e-9 && v.tip && v.tip.ok);
+});
+
+// ---- terrain noise inside a cell ---------------------------------------------------------------------------------------------
+test('the roughness data covers every body with a height map, in a sensible range, and follows the noise settings of the game', () => {
+  const Rough = require('../js/rough-data.js');
+  assert.strictEqual(Rough.baseline, 10);
+  for (const name of Rover.bodies()) {
+    const b = Land.body(name);
+    assert.ok(b.n50 && b.n25.length === Land.GW * Land.GH, name);
+    let max = 0, bad = 0;
+    for (let i = 0; i < b.n50.length; i++) { const a = b.n25[i], m = b.n50[i], c = b.n90[i]; if (!(a <= m && m <= c)) bad++; max = Math.max(max, c * Rough.step); }
+    assert.strictEqual(bad, 0, name + ' percentiles are in order');
+    assert.ok(max < 63.75, name + ' stays under the stored range');
+  }
+  const med = (name) => { const b = Land.body(name), a = Array.from(b.n50).sort((x, y) => x - y); return a[a.length >> 1] * Rough.step; };
+  assert.ok(med('Laythe') < 1.5, 'Laythe has two gentle octaves of noise');
+  assert.ok(med('Dres') > 5 && med('Dres') > 4 * med('Laythe'), 'Dres has twelve octaves of lumps');
+});
+
+test('combining the regional slope with the noise only ever adds ground over the limit', () => {
+  const b = Land.body('Mun');
+  for (const i of [100, 2000, 4000, 6000]) {
+    const sl = Land.slopes(b, i), ns = Land.noiseSlopes(b, i);
+    assert.strictEqual(Land.combinedShare(sl, null, 15), Land.flatShare(sl, 15));
+    let last = -1;
+    for (const lim of [2, 5, 10, 15, 25, 40]) {
+      const c = Land.combinedShare(sl, ns, lim);
+      assert.ok(c >= last - 1e-12, 'a higher limit never leaves less ground within it');
+      assert.ok(c <= Land.flatShare(sl, lim) + 1e-9, 'noise cannot make the ground flatter');
+      last = c;
+    }
+  }
+});
+
+test('the rover plan can leave the terrain noise out, and with it the cells are rougher', () => {
+  const on = Rover.field('Mun', 15), off = Rover.field('Mun', 15, { rough: false });
+  assert.ok(on.rough && !off.rough);
+  let a = 0, c = 0;
+  for (let i = 0; i < on.risk.length; i++) { a += on.risk[i]; c += off.risk[i]; assert.ok(on.q50[i] >= off.q50[i] - 1e-6); }
+  assert.ok(a > c * 1.3, 'the Mun gets clearly rougher: ' + (a / on.risk.length).toFixed(3) + ' against ' + (c / on.risk.length).toFixed(3));
+  const A = { lat: 0, lon: 0 }, B = { lat: 20, lon: 60 };
+  const r1 = Rover.plan('Mun', A, B, { maxSlope: 20, mode: 'fast' }), r0 = Rover.plan('Mun', A, B, { maxSlope: 20, mode: 'fast', rough: false });
+  assert.ok(r1.ok && r0.ok && r1.timeS > r0.timeS, 'rougher ground is slower');
 });

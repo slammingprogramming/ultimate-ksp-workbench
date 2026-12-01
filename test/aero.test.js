@@ -250,3 +250,34 @@ test('parachutes: the deployed chute slows the craft, more at sea level than hig
   const none = Aero.build(Craft.parseCraft(craftText([{ part: 'mk1pod.v2' }])), { chutes: true });
   assert.strictEqual(Aero.chuteSpeed(none, KERBIN, 0, {}), null);
 });
+
+test('dynamics: the damping derivatives have the physical signs, the modes are found and a trimmed jet has a damped short period', () => {
+  const m = Aero.build(jet(2), {});
+  const d = Aero.dynamics(m, KERBIN, 3000, 200, {});
+  assert.ok(d.ok, d.reason);
+  assert.ok(d.deriv.Lp < 0 && d.deriv.Mq < 0 && d.deriv.Nr < 0 && d.deriv.Malpha < 0 && d.deriv.Ybeta < 0, JSON.stringify(d.deriv));
+  const types = d.modes.map((x) => x.type);
+  for (const t of ['short period', 'phugoid (approximate)', 'Dutch roll', 'roll subsidence', 'spiral']) assert.ok(types.some((x) => x.indexOf(t) === 0), t + ' in ' + types.join(', '));
+  assert.ok(d.modes.every((x) => isFinite(x.freq) && isFinite(x.damping)));
+  const sp = d.modes.find((x) => /^short period/.test(x.type));
+  assert.ok(sp.stable && sp.damping > 0, JSON.stringify(sp));
+  assert.ok(d.response.rollRate >= 0 && d.response.rollTau > 0, JSON.stringify(d.response));
+});
+
+test('eigenvalues: a damped oscillator and a diagonal matrix', () => {
+  const e = Aero.eigen([[0, 1], [-4, -0.4]]);
+  assert.ok(Math.abs(e[0].re + 0.2) < 1e-9 && Math.abs(Math.abs(e[0].im) - Math.sqrt(3.96)) < 1e-9);
+  assert.deepStrictEqual(Aero.eigen([[-1, 0, 0], [0, -2, 0], [0, 0, -3]]).map((z) => Math.round(z.re)).sort(), [-1, -2, -3].sort());
+});
+
+test('rotor control: a rotor that does not point up is a tail rotor with yaw authority', () => {
+  const q = (deg) => [0, Math.sin((deg * Math.PI) / 360), 0, Math.cos((deg * Math.PI) / 360)];
+  const parts = [{ part: 'mk1pod.v2', pos: [0, 0, 0], rot: [0, 0, 0, 1], link: [1, 6] }, { part: 'rotor.03s', pos: [0, 0.8, 0], rot: [0, 0, 0, 1], link: [2, 3, 4, 5] }];
+  [0, 90, 180, 270].forEach((d) => parts.push({ part: 'largeFanBlade', pos: [0.4 * Math.cos((d * Math.PI) / 180), 1.2, 0.4 * Math.sin((d * Math.PI) / 180)], rot: q(d) }));
+  parts.push({ part: 'rotor.03s', pos: [0, 0, -3], rot: [Math.SQRT1_2, 0, 0, Math.SQRT1_2], link: [7, 8] });
+  parts.push({ part: 'largeFanBlade', pos: [0.4, 0, -3], rot: [Math.SQRT1_2, 0, 0, Math.SQRT1_2] });
+  parts.push({ part: 'largeFanBlade', pos: [-0.4, 0, -3], rot: [Math.SQRT1_2, 0, 0, Math.SQRT1_2] });
+  const rc = Aero.rotorControl(Aero.build(Craft.parseCraft(craftText(parts)), {}), KERBIN, 0, {});
+  assert.ok(rc, 'the hover is solved');
+  assert.ok(rc.tail && rc.tail.rotors === 1 && rc.tail.accel >= 0, JSON.stringify(rc.tail));
+});

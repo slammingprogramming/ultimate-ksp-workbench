@@ -10,9 +10,9 @@
  * Longitude and latitude to the map: u = 0.25 - lon / 360 (wrapped), v = (lat + 90) / 180, row 0 at the south pole (checked against
  * the Kerbin ground stations: they fall on the biomes they should). */
 (function (root, factory) {
-  if (typeof module === 'object' && module.exports) module.exports = factory(require('./terrain-data.js'), require('./data.js'));
-  else root.KSPLanding = factory(root.KSPTerrainData, root.KSPData);
-})(typeof self !== 'undefined' ? self : this, function (TD, Data) {
+  if (typeof module === 'object' && module.exports) module.exports = factory(require('./terrain-data.js'), require('./data.js'), require('./rough-data.js'));
+  else root.KSPLanding = factory(root.KSPTerrainData, root.KSPData, root.KSPRoughData);
+})(typeof self !== 'undefined' ? self : this, function (TD, Data, Rough) {
   'use strict';
 
   const GW = TD.grid[0], GH = TD.grid[1];
@@ -41,6 +41,8 @@
       o.hMean = new Int16Array(raw.buffer.slice(raw.byteOffset, raw.byteOffset + raw.byteLength));
       o.relief = unb64(t.relief); o.s25 = unb64(t.s25); o.s50 = unb64(t.s50); o.s90 = unb64(t.s90);
       o.hMin = t.hMin; o.hMax = t.hMax;
+      const rn = Rough && Rough.bodies && Rough.bodies[name];       // slopes of the game's terrain noise inside each cell (js/rough-data.js)
+      if (rn) { o.n25 = unb64(rn.q25); o.n50 = unb64(rn.q50); o.n90 = unb64(rn.q90); o.noiseBaseline = Rough.baseline; }
     }
     o.cellKm = [2 * Math.PI * o.radius / GW / 1000, Math.PI * o.radius / GH / 1000];     // east-west at the equator, north-south
     cache[name] = o;
@@ -68,6 +70,24 @@
 
   /** Slope percentiles of a cell in degrees, or null for a body with no height map. */
   function slopes(b, i) { return b.hasHeight ? { q25: b.s25[i] * STEP, q50: b.s50[i] * STEP, q90: b.s90[i] * STEP } : null; }
+  /** Slope percentiles (degrees) of the game's terrain noise inside a cell, measured between points `b.noiseBaseline` metres apart, or null. */
+  function noiseSlopes(b, i) { return b.n50 ? { q25: b.n25[i] * Rough.step, q50: b.n50[i] * Rough.step, q90: b.n90[i] * Rough.step } : null; }
+  /** The slope (degrees) at a share p (0..1) of a cell's ground, from its three percentiles. */
+  function slopeAt(s, p) {
+    const pts = [[0, 0], [s.q25, 0.25], [s.q50, 0.5], [s.q90, 0.9], [Math.max(s.q90 * 2, s.q90 + 20), 1]];
+    for (let k = 1; k < pts.length; k++) if (p <= pts[k][1]) { const a = pts[k - 1], c = pts[k]; return a[0] + (c[0] - a[0]) * (p - a[1]) / (c[1] - a[1]); }
+    return pts[4][0];
+  }
+  /** Share of the ground at or below a slope limit when two independent slopes add up (the regional slope from the height map and the slope of the noise on top of it):
+   *  the ground tilts by atan(hypot(tan regional, tan noise)). Twelve quantiles of each are paired, so it is an estimate, not a map. */
+  function combinedShare(s, n, limit) {
+    if (!n) return flatShare(s, limit);
+    const T = 12, lim = Math.tan(limit * Math.PI / 180), a = [], c = [];
+    for (let k = 0; k < T; k++) { a.push(Math.tan(slopeAt(s, (k + 0.5) / T) * Math.PI / 180)); c.push(Math.tan(slopeAt(n, (k + 0.5) / T) * Math.PI / 180)); }
+    let ok = 0;
+    for (let x = 0; x < T; x++) for (let y = 0; y < T; y++) if (Math.hypot(a[x], c[y]) <= lim) ok++;
+    return ok / (T * T);
+  }
   /** Share (0..1) of the ground in a cell at or below a slope, by interpolating its three percentiles. */
   function flatShare(s, limit) {
     if (!s) return null;
@@ -167,6 +187,6 @@
 
   return {
     GW: GW, GH: GH, OCEAN: OCEAN, bodies: bodies, has: has, body: body, cellPos: cellPos, cellAt: cellAt, distanceKm: distanceKm,
-    slopes: slopes, flatShare: flatShare, find: find, biomeTable: biomeTable, biomeCount: biomeCount,
+    slopes: slopes, flatShare: flatShare, noiseSlopes: noiseSlopes, combinedShare: combinedShare, find: find, biomeTable: biomeTable, biomeCount: biomeCount,
   };
 });

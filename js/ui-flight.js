@@ -180,6 +180,25 @@
         }
       }
 
+      // ---- flight dynamics: the natural modes --------------------------------------------------------------------
+      if (lv.ok) {
+        const dy = Aero.dynamics(model, body, s.alt, s.speed, { fuel: s.fuel });
+        if (dy.ok) {
+          const t1 = (x) => (!isFinite(x) ? '–' : Math.abs(x) > 600 ? 'over 10 min' : f1(Math.abs(x)) + ' s');
+          parts.push(h('div', { class: 'card' }, h('h3', {}, 'Flight dynamics at ' + km(s.alt) + ' and ' + f0(s.speed) + ' m/s'),
+            h('p', { class: dy.stable ? 'status ok' : 'status bad', text: dy.stable ? 'Every natural mode dies away on its own.' : 'At least one mode grows: ' + dy.modes.filter((x) => !x.stable).map((x) => x.type).join(', ') + '. Control (or SAS) has to hold it.' }),
+            h('div', { class: 'scroll' }, h('table', {}, h('thead', {}, h('tr', {}, ['Mode', 'Frequency rad/s', 'Damping ratio', 'Halves or doubles in', ''].map((t) => h('th', { text: t })))),
+              h('tbody', {}, dy.modes.map((x) => h('tr', {}, [x.type, f1(x.freq), x.damping >= 1 ? 'no oscillation' : f1(x.damping), (x.stable ? 'halves in ' : 'doubles in ') + t1(x.half), x.stable ? 'stable' : 'UNSTABLE'].map((c) => h('td', { text: c }))))))),
+            h('div', { class: 'scroll' }, h('table', {}, h('tbody', {}, [
+              dy.response.rollRate === null ? null : ['Full aileron', 'rolls at ' + f0(dy.response.rollRate) + ' °/s after about ' + f1(3 * dy.response.rollTau) + ' s'],
+              dy.response.pitchRate === null ? null : ['Full elevator', 'pitches at ' + f0(dy.response.pitchRate) + ' °/s'],
+              dy.response.yawRate === null ? null : ['Full rudder', 'yaws at ' + f0(dy.response.yawRate) + ' °/s (before the sideslip it builds pushes back)'],
+              ['Derivatives', 'roll damping ' + f1(dy.deriv.Lp) + ', pitch damping ' + f1(dy.deriv.Mq) + ', yaw damping ' + f1(dy.deriv.Nr) + ', weathercock ' + f1(dy.deriv.Nbeta) + ', dihedral ' + f1(dy.deriv.Lbeta) + ' (kN·m per rad or rad/s)'],
+            ].filter(Boolean).map((r) => h('tr', {}, h('th', { text: r[0] }), h('td', { text: r[1] })))))),
+            h('p', { class: 'hint' }, 'Linearised about the level trim of the card above: each part meets the air at the velocity of the craft plus its own turning rate, which gives the damping terms; the modes are the eigenvalues of the resulting equations (short period and phugoid, then roll, spiral and Dutch roll). The phugoid is the usual approximation from the lift-to-drag ratio. Parts are point masses with no products of inertia, and control surfaces are taken at neutral. It says whether a plane is stable and how it settles, not how to fly it.')));
+        }
+      }
+
       // ---- hovering on rotors ----------------------------------------------------------------------------------
       const hv = rotors.length ? Aero.hover(model, body, s.alt, { fuel: s.fuel, rpm: s.rpm || undefined }) : null;
       if (hv) {
@@ -205,8 +224,9 @@
               ['Roll from ±' + rc.dp + '° of differential pitch', f0(rc.roll.accel) + ' °/s²'],
               ['Pitch from ±' + rc.dp + '° of differential pitch', f0(rc.pitch.accel) + ' °/s²'],
               ['Yaw from ±' + rc.dp + '° of differential pitch', f0(rc.yaw.accel) + ' °/s²'],
+              rc.tail ? ['Tail rotor (' + rc.tail.rotors + ' not pointing up)', f1(rc.tail.thrust) + ' kN of thrust at the hover pitch; ±' + rc.dp + '° of its pitch turns the craft at ' + f0(rc.tail.accel) + ' °/s²'] : null,
             ].map((r) => h('tr', {}, h('th', { text: r[0] }), h('td', { text: r[1] })))))),
-            h('p', { class: 'hint' }, 'The blade pitch of the rotors on one side raised and the other lowered by the same amount (collective stays at the hover pitch). Not modelled: cyclic pitch, a tail rotor as a separate rotor with its own axis, flapping.')));
+            h('p', { class: 'hint' }, 'The blade pitch of the rotors on one side raised and the other lowered by the same amount (collective stays at the hover pitch). The game has no cyclic pitch, no flapping and no blade dynamics (the rotors are servos with lifting blades, found by reading the code of the game), so there is nothing of that kind to model; a rotor that does not point up is a tail rotor.')));
         }
       }
 

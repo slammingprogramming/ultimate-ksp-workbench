@@ -423,6 +423,88 @@ def terrain_facts(scene, out_dir):
     return result
 
 
+# Fields of the terrain-noise modules (PQSMod_*), in serialization order after the module header (PPtr 12 bytes, requirements,
+# modEnabled padded to 4, order, 4 more bytes). 'i' int, 'f' float, 'd' double, 'b' bool as int, 'ptr' PPtr (12 bytes), 'curve' AnimationCurve
+# (count, then per key time/value/inTangent/outTangent floats, weightedMode int, inWeight/outWeight floats, then pre/post wrap and rotation mode).
+PQS_SPEC = {
+    'VertexHeightMap': [('ptr', 'map'), ('d', 'deformity'), ('d', 'offset'), ('b', 'scaleByRadius')],
+    'VertexSimplexHeightAbsolute': [('i', 'seed'), ('d', 'deformity'), ('d', 'octaves'), ('d', 'persistence'), ('d', 'frequency')],
+    'VertexSimplexHeight': [('i', 'seed'), ('d', 'deformity'), ('d', 'octaves'), ('d', 'persistence'), ('d', 'frequency')],
+    'VertexHeightNoiseVertHeightCurve2': [('f', 'deformity'), ('i', 'addSeed'), ('f', 'addFreq'), ('f', 'addLac'), ('i', 'addOct'), ('i', 'subSeed'), ('f', 'subFreq'), ('f', 'subLac'), ('i', 'subOct'), ('i', 'mode'), ('curve', 'curve'), ('d', 'hStart'), ('d', 'hEnd'), ('i', 'sSeed'), ('d', 'sOct'), ('d', 'sPers'), ('d', 'sFreq')],
+    'VertexHeightNoiseVertHeight': [('i', 'noiseType'), ('f', 'deformity'), ('i', 'seed'), ('f', 'frequency'), ('f', 'lacunarity'), ('f', 'persistance'), ('i', 'octaves'), ('i', 'mode'), ('f', 'hStart'), ('f', 'hEnd')],
+    'VertexRidgedAltitudeCurve': [('f', 'deformity'), ('i', 'addSeed'), ('f', 'addFreq'), ('f', 'addLac'), ('i', 'addOct'), ('f', 'minimum'), ('i', 'mode'), ('curve', 'curve'), ('d', 'hStart'), ('d', 'hEnd'), ('i', 'sSeed'), ('d', 'sOct'), ('d', 'sPers'), ('d', 'sFreq')],
+    'VoronoiCraters': [('d', 'deformation'), ('i', 'vSeed'), ('d', 'vDisp'), ('d', 'vFreq'), ('curve', 'crater'), ('curve', 'jitterCurve'), ('i', 'sSeed'), ('d', 'sOct'), ('d', 'sPers'), ('d', 'sFreq'), ('f', 'jitter'), ('f', 'jitterHeight')],
+}
+
+
+def _pqs_parse(cls, seg):
+    p = 0
+    def i32():
+        nonlocal p
+        v = struct.unpack_from('<i', seg, p)[0]; p += 4; return v
+    def f32():
+        nonlocal p
+        v = struct.unpack_from('<f', seg, p)[0]; p += 4; return v
+    def f64():
+        nonlocal p
+        v = struct.unpack_from('<d', seg, p)[0]; p += 8; return v
+    out = {}
+    p += 12; i32(); out['enabled'] = i32() & 255; out['order'] = i32(); p += 4
+    for kind, name in PQS_SPEC[cls]:
+        if kind == 'i': out[name] = i32()
+        elif kind == 'f': out[name] = f32()
+        elif kind == 'd': out[name] = f64()
+        elif kind == 'b': out[name] = i32()
+        elif kind == 'ptr': out[name] = struct.unpack_from('<iq', seg, p)[1]; p += 12
+        elif kind == 'curve':
+            n = i32(); keys = []
+            for _ in range(n):
+                keys.append([f32(), f32(), f32(), f32()]); p += 12          # time, value, inTangent, outTangent; weightedMode and the two weights are skipped
+            out[name] = {'keys': keys, 'pre': i32(), 'post': i32()}; i32()
+    return out
+
+
+def pqs_facts(scene):
+    """The terrain-noise modules of every body (what the game's PQS adds to the height map): { body: [ { cls, order, ...fields } ] } sorted by
+    order. Heights are built as radius + the sum of the modules in that order; some modules only act inside a band of heights. The modules'
+    random tables are seeded at run time (UnityEngine.Random), so only their statistics are used here, not the exact bumps."""
+    trans, go_first, go_name = {}, {}, {}
+    for fname, r in scene.files.items():
+        d, le = r['data'], r['little']
+        for pid, start, size, cid in r['objs']:
+            o = r['doff'] + start
+            try:
+                if cid == 4:
+                    b = Buf(d, o, le); gf, gp = pptr(b); b.p += 40
+                    n = b.i32(); b.p += 12 * n
+                    ff, fp = pptr(b)
+                    trans[(fname, pid)] = (gp, fp if ff == 0 else 0)
+                elif cid == 1:
+                    b = Buf(d, o, le); n = b.i32()
+                    if 0 < n < 2000:
+                        ff, fp = pptr(b); go_first[(fname, pid)] = fp
+                        b.p += 12 * (n - 1); b.u32(); go_name[(fname, pid)] = b.string()
+            except Exception: pass
+    def top(fname, gp):          # name of the root GameObject above this one (the body)
+        last = go_name.get((fname, gp), '?'); g = gp
+        for _ in range(14):
+            t = go_first.get((fname, g))
+            if (fname, t) not in trans: break
+            f = trans[(fname, t)][1]
+            if not f or (fname, f) not in trans: break
+            g = trans[(fname, f)][0]; last = go_name.get((fname, g), '?')
+        return last
+    out = {}
+    for name, r, cls, go, gp, off, end, pid in scene.behaviours({'PQSMod_' + k for k in PQS_SPEC}):
+        k = cls[len('PQSMod_'):]
+        try: m = _pqs_parse(k, r['data'][off:end])
+        except Exception: continue
+        m['cls'] = k
+        out.setdefault(top(name, gp), []).append(m)
+    for v in out.values(): v.sort(key=lambda m: m['order'])
+    return out
+
+
 def main(ksp, out_json=None, terrain_dir=None):
     data_dir = os.path.join(ksp, 'KSP_x64_Data')
     files = _plain_files(data_dir)
@@ -492,6 +574,9 @@ def main(ksp, out_json=None, terrain_dir=None):
         t = terrain_facts(scene, terrain_dir)
         print('\n== Terrain maps written to', terrain_dir)
         for k, v in sorted(t.items()): print('  %-8s %s' % (k, {a: b for a, b in v.items() if a != 'biomes'}), len(v.get('biomes', [])), 'biomes')
+        pq = pqs_facts(scene)
+        json.dump(pq, open(os.path.join(terrain_dir, 'noise.json'), 'w'))
+        print('  terrain noise modules for %d bodies written to noise.json' % len(pq))
 
 
 if __name__ == '__main__':

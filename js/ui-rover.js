@@ -46,18 +46,18 @@
       let veh = null;
       if (entry) { try { veh = Rover.vehicle(Craft.parseCraft(entry.text), App.world.index.get(s.body) || { gm: 6.5138398e10, radius: 200000 }); } catch (e) { veh = { ok: false, reason: 'Could not read that craft: ' + e.message }; } }
       const slopeLimit = veh && veh.ok ? Math.max(1, Math.min(60, Math.floor((veh.maxSlope * s.share) / 100))) : s.maxSlope;
-      const opts = { maxSlope: slopeLimit, speed: s.speed, ecPerSecond: s.ec || undefined, water: s.water, vehicle: veh && veh.ok ? veh : undefined };
+      const opts = { maxSlope: slopeLimit, speed: s.speed, ecPerSecond: s.ec || undefined, water: s.water, rough: s.rough !== false, vehicle: veh && veh.ok ? veh : undefined };
       const plans = {};
       for (const m of Object.keys(Rover.MODES)) plans[m] = Rover.plan(s.body, s.from, s.to, Object.assign({ mode: m }, opts));
       const main = plans[s.mode];
-      const reach = Rover.reachable(s.body, s.from, { maxSlope: slopeLimit, water: s.water });
+      const reach = Rover.reachable(s.body, s.from, { maxSlope: slopeLimit, water: s.water, rough: s.rough !== false });
 
       // ---- the map -------------------------------------------------------------------------------------------
       const cv = h('canvas', { width: 720, height: 360, class: 'map-canvas', role: 'img', 'aria-label': 'Map of the body with the rover routes' });
       const draw = () => {
         const W = cv.width, H = cv.height, ctx = cv.getContext('2d');
         const img = ctx.createImageData(W, H);
-        const f = Rover.field(s.body, slopeLimit, { water: s.water });
+        const f = Rover.field(s.body, slopeLimit, { water: s.water, rough: s.rough !== false });
         for (let y = 0; y < H; y++) {
           const lat = 90 - (y + 0.5) / H * 180;
           for (let x = 0; x < W; x++) {
@@ -146,6 +146,8 @@
             veh && veh.ok ? null : field('Steepest slope the rover can take °', num(s.maxSlope, (v) => { s.maxSlope = Math.max(1, Math.min(60, v === null ? 20 : v)); changed(); }, { size: 4, label: 'max slope' })),
             veh && veh.ok ? null : field('Top speed m/s', num(s.speed, (v) => { s.speed = Math.max(0.5, v === null ? 8 : v); changed(); }, { size: 4, label: 'speed' })),
             veh && veh.ok ? null : field('Charge a second while driving', num(s.ec, (v) => { s.ec = Math.max(0, v || 0); changed(); }, { size: 4, label: 'charge per second' })),
+            body.n50 ? h('label', { class: 'check', title: 'The game adds hills, ridges and craters on top of its height map. Their slope over ' + body.noiseBaseline + ' m is computed from the game\'s noise settings for every cell and added to the regional slope.' },
+              h('input', { type: 'checkbox', checked: s.rough !== false, onchange: (e) => { s.rough = e.target.checked; changed(); } }), ' add the terrain noise inside each cell (slopes over ' + body.noiseBaseline + ' m)') : null,
             Land.OCEAN.indexOf(s.body) >= 0 ? h('label', { class: 'check' }, h('input', { type: 'checkbox', checked: s.water, onchange: (e) => { s.water = e.target.checked; changed(); } }), ' the rover can cross water') : null),
           vehBox,
           point('Start (A)', s.from, 'from'), point('Goal (B)', s.to, 'to'),

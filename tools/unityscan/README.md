@@ -30,3 +30,10 @@ This tool is original code: it contains none of the game's code or assets and sh
 copy of the game that you own. Do not redistribute the game's files or dumps of them, and check the game's licence
 terms and your local law before you use the output for anything beyond interoperability and compatibility research.
 This is not legal advice.
+
+## Terrain noise modules
+
+`--terrain=<folder>` also writes `<folder>/noise.json`: for each body the PQS height modules that sit on top of its height map, in the order the game applies them
+(`VertexHeightMap`, `VertexSimplexHeight`, `VertexSimplexHeightAbsolute`, `VertexHeightNoiseVertHeight`, `VertexHeightNoiseVertHeightCurve2`, `VertexRidgedAltitudeCurve`,
+`VoronoiCraters`), with their numbers (seeds, frequencies, octaves, persistence, deformity, height bands, animation curves). `scripts/build-roughness-data.js` turns them into
+`js/rough-data.js`. The game's random tables are filled at run time, so the file holds settings, not bumps.

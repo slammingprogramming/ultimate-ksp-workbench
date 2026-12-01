@@ -250,25 +250,33 @@
     const lhat = add(mul(model.f, Math.sin(al)), mul(model.u, Math.cos(al)));       // "up" perpendicular to it, in the pitch plane
     const mach = a.sound > 0 ? V / a.sound : 0;
     const qPa = 0.5 * a.rho * V * V, qkPa = qPa / 1000;
+    // with a turning rate (ext.omega, rad/s in the craft's frame) every part meets the air at the velocity of the craft plus omega x its arm: the source of the damping terms
+    const om = ext && ext.omega ? ext.omega : null;
+    const loc = (at) => {
+      if (!om) return { vh: vhat, q: qPa, qk: qkPa, mach: mach, V: V };
+      const vv = add(mul(vhat, V), cross(om, sub(at, cm))), Vp = Math.max(1e-6, len(vv)), qq = 0.5 * a.rho * Vp * Vp;
+      return { vh: mul(vv, 1 / Vp), q: qq, qk: qq / 1000, mach: a.sound > 0 ? Vp / a.sound : 0, V: Vp };
+    };
     let F = [0, 0, 0], Mp = 0, Mv = [0, 0, 0];
     const apply = (f, at) => { F = add(F, f); Mp += moment(model, f, at, cm); Mv = add(Mv, cross(sub(at, cm), f)); };
     const parts = {};
     for (const e of model.parts) {
       let fp = [0, 0, 0];
       const fd = e.fd;
+      const lc = loc(e.col);
       if (fd.lift) {
         for (const l of fd.lift) {
           if (l.disp) continue;                                                // blades are handled by the rotor code
           const cv = liftCurves(l);
           let ax0 = rot(e.q, mul(AX[l.dir || 'Z'], l.sign || 1));
           const one = (axis) => {
-            const d = dot(vhat, axis), ad = l.omni === 0 ? clamp01(d) : Math.abs(d);
-            let ls = (d < 0 ? -1 : 1) * curve(cv.lift, ad) * curve(cv.liftMach, mach) * l.coef;
-            ls = qPa * (P.liftMult * ls);
+            const d = dot(lc.vh, axis), ad = l.omni === 0 ? clamp01(d) : Math.abs(d);
+            let ls = (d < 0 ? -1 : 1) * curve(cv.lift, ad) * curve(cv.liftMach, lc.mach) * l.coef;
+            ls = lc.q * (P.liftMult * ls);
             let fl = ls !== 0 && isFinite(ls) ? mul(axis, -ls) : [0, 0, 0];
-            if (l.perp) { fl = mul(unit(sub(mul(axis, -ls), mul(vhat, dot(mul(axis, -ls), vhat)))), Math.abs(ls)); if (!isFinite(fl[0])) fl = [0, 0, 0]; }
+            if (l.perp) { fl = mul(unit(sub(mul(axis, -ls), mul(lc.vh, dot(mul(axis, -ls), lc.vh)))), Math.abs(ls)); if (!isFinite(fl[0])) fl = [0, 0, 0]; }
             let fdr = [0, 0, 0];
-            if (l.drag) { const ds = curve(cv.drag, ad) * curve(cv.dragMach, mach) * l.coef; if (isFinite(ds)) fdr = mul(vhat, -(qPa * P.liftDragMult * ds)); }
+            if (l.drag) { const ds = curve(cv.drag, ad) * curve(cv.dragMach, lc.mach) * l.coef; if (isFinite(ds)) fdr = mul(lc.vh, -(lc.q * P.liftDragMult * ds)); }
             return add(fl, fdr);
           };
           if (l.kind === 'ctrl' && l.area) {
@@ -284,13 +292,14 @@
         if (fp[0] || fp[1] || fp[2]) apply(fp, e.col);
       }
       if (e.cube) {
-        const vl = rot([-e.q[0], -e.q[1], -e.q[2], e.q[3]], vhat);
-        const c = cubeDrag(e, vl, mach, a.rho * V);
-        const drag = qkPa * c.areaDrag * P.cubeMult * c.pr * P.dragMult;
-        const fdr = mul(vhat, -drag);
+        const lq = loc(e.cop);
+        const vl = rot([-e.q[0], -e.q[1], -e.q[2], e.q[3]], lq.vh);
+        const c = cubeDrag(e, vl, lq.mach, a.rho * lq.V);
+        const drag = lq.qk * c.areaDrag * P.cubeMult * c.pr * P.dragMult;
+        const fdr = mul(lq.vh, -drag);
         apply(fdr, e.cop);
         if (!(fd.lift && fd.lift.length) && c.lift && (c.lift[0] || c.lift[1] || c.lift[2])) {
-          const bls = qkPa * (e.fd.bodyLift === undefined ? 1 : e.fd.bodyLift) * P.bodyLiftMult * curve(SET.BodyLift.liftMach, mach);
+          const bls = lq.qk * (e.fd.bodyLift === undefined ? 1 : e.fd.bodyLift) * P.bodyLiftMult * curve(SET.BodyLift.liftMach, lq.mach);
           const flv = mul(rot(e.q, c.lift), bls);
           apply(flv, e.col);
           fp = add(fp, flv);
@@ -644,6 +653,107 @@
     };
   }
 
+
+  /** Eigenvalues of a small real matrix (n <= 6): the roots of its characteristic polynomial by Durand-Kerner. Returns [{ re, im }]. */
+  function eigen(M) {
+    const n = M.length;
+    // Faddeev-LeVerrier: the coefficients c[k] of lambda^(n-k) in det(lambda I - M)
+    const mm = (X, Y) => X.map((r, i) => Y[0].map((_, j) => r.reduce((s, _x, t) => s + X[i][t] * Y[t][j], 0)));
+    const c = [1];
+    let Mk = M.map((r, i) => r.map((_, j) => (i === j ? 1 : 0)));
+    for (let k = 1; k <= n; k++) {
+      const AM = mm(M, Mk);
+      let tr = 0; for (let i = 0; i < n; i++) tr += AM[i][i];
+      const ck = -tr / k;
+      c.push(ck);
+      Mk = AM.map((r, i) => r.map((v, j) => v + (i === j ? ck : 0)));
+    }
+    // Durand-Kerner on the monic polynomial
+    const pv = (z) => { let re = 1, im = 0; for (let k = 1; k <= n; k++) { const nr = re * z.re - im * z.im + c[k], ni = re * z.im + im * z.re; re = nr; im = ni; } return { re: re, im: im }; };
+    let roots = []; for (let i = 0; i < n; i++) roots.push({ re: Math.cos(0.7 * i + 0.3) * (1 + i), im: Math.sin(0.7 * i + 0.3) * (1 + i) });
+    const scale = Math.max(1, ...c.map((x, k) => Math.pow(Math.abs(x), 1 / Math.max(1, k))));
+    roots = roots.map((r) => ({ re: r.re * scale * 0.3, im: r.im * scale * 0.3 }));
+    for (let it = 0; it < 400; it++) {
+      let moved = 0;
+      roots = roots.map((z, i) => {
+        let dr = 1, di = 0;
+        roots.forEach((w, j) => { if (j !== i) { const a = z.re - w.re, b = z.im - w.im, nr = dr * a - di * b, ni = dr * b + di * a; dr = nr; di = ni; } });
+        const p = pv(z), den = dr * dr + di * di || 1e-30, qr = (p.re * dr + p.im * di) / den, qi = (p.im * dr - p.re * di) / den;
+        moved = Math.max(moved, Math.abs(qr) + Math.abs(qi));
+        return { re: z.re - qr, im: z.im - qi };
+      });
+      if (moved < 1e-12 * scale) break;
+    }
+    return roots;
+  }
+
+  /** Flight dynamics of the trimmed craft at an altitude and speed: the stability and damping derivatives from the part forces (the craft turned slowly about each axis, every
+   *  part meeting the air at its own velocity), then the natural modes of the linearised motion. Longitudinal: short period and phugoid. Lateral-directional: roll
+   *  subsidence, spiral and Dutch roll. Each mode: { type, re, im, freq (rad/s), damping (ratio), half (s, time to halve; negative = to double) }. The inertia is diagonal (parts as
+   *  point masses) and the craft is assumed to be in trim at the angle of attack of its level flight; small-angle theory, so nothing is said about big manoeuvres. */
+  function dynamics(model, body, alt, V, opts) {
+    opts = opts || {};
+    const lv = level(model, body, alt, V, opts);
+    if (!lv.ok) return { ok: false, reason: lv.reason };
+    const frac = opts.fuel === undefined ? model.fuel : opts.fuel;
+    const mp = ready(model, frac), cm = mp.cm, a = env(body, alt), m = mp.mass, g = a.g;
+    const al = lv.alpha, I = inertia(model, frac), rad = Math.PI / 180;
+    // (forward, right, up) is a right-handed triple here (forward x right = up): a turn of the nose to the right is about +up, a nose-up turn about -right, a right wing down about -forward
+    let ext = 1; for (const e of model.parts) ext = Math.max(ext, len(sub(e.col || e.com, cm)));
+    const w = 0.03 * V / ext;                                                    // turning rate for the finite differences (rad/s)
+    const base = aero(model, a, V, al, 0, cm);
+    const dRate = (axis) => { const hi = aero(model, a, V, al, 0, cm, { omega: mul(axis, w) }), lo = aero(model, a, V, al, 0, cm, { omega: mul(axis, -w) }); return { F: mul(sub(hi.F, lo.F), 1 / (2 * w)), Mv: mul(sub(hi.Mv, lo.Mv), 1 / (2 * w)), Mp: (hi.Mpitch - lo.Mpitch) / (2 * w) }; };
+    const dBeta = () => { const b = 2, hi = aero(model, a, V, al, 0, cm, { beta: b }), lo = aero(model, a, V, al, 0, cm, { beta: -b }); return { F: mul(sub(hi.F, lo.F), 1 / (2 * b * rad)), Mv: mul(sub(hi.Mv, lo.Mv), 1 / (2 * b * rad)) }; };
+    const dAlpha = () => { const d = 1, hi = aero(model, a, V, al + d, 0, cm), lo = aero(model, a, V, al - d, 0, cm); return { L: (hi.L - lo.L) / (2 * d * rad), Mp: (hi.Mpitch - lo.Mpitch) / (2 * d * rad) }; };
+    const pr = dRate(mul(model.f, -1)), qr = dRate(mul(model.r, -1)), rr = dRate(model.u), bt = dBeta(), at = dAlpha();
+    const Lb = -dot(bt.Mv, model.f), Nb = dot(bt.Mv, model.u), Yb = dot(bt.F, model.r);        // rolling moment: right wing down is positive
+    const Lp = -dot(pr.Mv, model.f), Np = dot(pr.Mv, model.u), Lr = -dot(rr.Mv, model.f), Nr = dot(rr.Mv, model.u);
+    const Mq = qr.Mp, Ma = at.Mp, Za = -(at.L + base.D);
+    const half = (re) => (re === 0 ? Infinity : Math.log(2) / -re);
+    const out = { ok: true, V: V, alt: alt, alpha: al, mass: m, deriv: { Lbeta: Lb, Nbeta: Nb, Ybeta: Yb, Lp: Lp, Np: Np, Lr: Lr, Nr: Nr, Mq: Mq, Malpha: Ma, Zalpha: Za }, modes: [] };
+    // longitudinal: short period (alpha, q) with the lift curve slope for the alpha equation
+    {
+      const zA = Za / (m * V), mA = Ma / I.pitch, mQ = Mq / I.pitch;
+      const tr = zA + mQ, det = zA * mQ - mA;                                     // alpha' = zA alpha + q, q' = mA alpha + mQ q
+      const disc = tr * tr - 4 * det;
+      const re = tr / 2, im = disc < 0 ? Math.sqrt(-disc) / 2 : 0;
+      if (disc < 0) { const wn = Math.sqrt(det); out.modes.push({ type: 'short period', re: re, im: im, freq: wn, damping: -re / wn, half: half(re), stable: re < 0 }); }
+      else { const l1 = re + Math.sqrt(disc) / 2, l2 = re - Math.sqrt(disc) / 2; out.modes.push({ type: 'short period (two real roots)', re: Math.max(l1, l2), im: 0, freq: Math.sqrt(Math.abs(det)), damping: 1, half: half(Math.max(l1, l2)), stable: Math.max(l1, l2) < 0 }); }
+      // phugoid by Lanchester's approximation: omega = g sqrt(2) / V, damping = 1 / (sqrt(2) L/D)
+      const LD = Math.max(0.1, lv.L ? lv.L / Math.max(1e-6, lv.D) : (m * g) / Math.max(1e-6, lv.D));
+      const wp = (g * Math.SQRT2) / V, zp = 1 / (Math.SQRT2 * LD);
+      out.modes.push({ type: 'phugoid (approximate)', re: -zp * wp, im: wp * Math.sqrt(Math.max(0, 1 - zp * zp)), freq: wp, damping: zp, half: half(-zp * wp), stable: true });
+    }
+    // lateral-directional: states beta, p, r, phi
+    {
+      const yB = Yb / (m * V);
+      const A = [
+        [yB, 0, -1, g / V],
+        [Lb / I.roll, Lp / I.roll, Lr / I.roll, 0],
+        [Nb / I.yaw, Np / I.yaw, Nr / I.yaw, 0],
+        [0, 1, 0, 0],
+      ];
+      const ev = eigen(A).sort((x, y) => x.re - y.re);
+      const used = new Set();
+      const cplx = ev.filter((z) => Math.abs(z.im) > 1e-7 && z.im > 0);
+      cplx.forEach((z) => { const wn = Math.hypot(z.re, z.im); out.modes.push({ type: 'Dutch roll', re: z.re, im: z.im, freq: wn, damping: -z.re / wn, half: half(z.re), stable: z.re < 0 }); });
+      const real = ev.filter((z) => Math.abs(z.im) <= 1e-7).sort((x, y) => x.re - y.re);
+      if (real.length >= 1) out.modes.push({ type: 'roll subsidence', re: real[0].re, im: 0, freq: Math.abs(real[0].re), damping: 1, half: half(real[0].re), stable: real[0].re < 0 });
+      if (real.length >= 4) real.slice(1, real.length - 1).forEach((z) => out.modes.push({ type: 'Dutch roll (overdamped: real roots)', re: z.re, im: 0, freq: Math.abs(z.re), damping: 1, half: half(z.re), stable: z.re < 0 }));
+      if (real.length >= 2) { const sp = real[real.length - 1]; out.modes.push({ type: 'spiral', re: sp.re, im: 0, freq: Math.abs(sp.re), damping: 1, half: half(sp.re), stable: sp.re < 0 }); }
+      void used;
+    }
+    const au = authority(model, a, V, al, cm), rd = 180 / Math.PI;
+    out.response = {
+      rollRate: Lp < 0 ? (au.roll / -Lp) * rd : null,           // steady roll rate at full aileron (deg/s)
+      rollTau: Lp < 0 ? I.roll / -Lp : null,                    // time constant to reach it (s)
+      pitchRate: Mq < 0 ? (au.pitch / -Mq) * rd : null,         // steady pitch rate at full elevator (deg/s)
+      yawRate: Nr < 0 ? (au.yaw / -Nr) * rd : null,             // steady yaw rate at full rudder (deg/s), no sideslip build-up
+    };
+    out.stable = out.modes.every((x) => x.stable);
+    return out;
+  }
+
   /** A rotor craft in level forward flight: for a speed, the collective (blade pitch) and the forward tilt of the craft that carry the weight and balance the drag, with
    *  the rotors at their set speed. Returns { ok, pitch, alpha (negative = nose down), torqueShare (blade torque over what the motors give), ec, rpm, thrust } or
    *  { ok: false, reason }. Not a flight-dynamics model: no cyclic, no tail rotor, no flapping; the blades are averaged round the circle. */
@@ -736,7 +846,20 @@
     let Myaw = 0;
     for (const r of rows) Myaw += (run(r.rt, hv.hoverPitch + dp).torque - run(r.rt, hv.hoverPitch - dp).torque) / 2;      // pitch up on the rotors that turn one way and down on the others: the changes add
     const I = inertia(model, opts.fuel === undefined ? model.fuel : opts.fuel), deg = 180 / Math.PI;
-    return { rotors: rows.length, net: net, total: total, imbalance: total > 0 ? Math.abs(net) / total : 0, balanced: total > 0 && Math.abs(net) / total < 0.05,
+    // rotors that do not point up (a tail rotor): the thrust they can add or take away, at their arm from the centre of mass, turns the craft about the vertical
+    const side = model.rotors.filter((r) => r.blades.length && Math.abs(dot(r.axis, up)) <= 0.7);
+    let tail = null;
+    if (side.length) {
+      let My = 0, T0 = 0;
+      for (const rt of side) {
+        const hi = run(rt, hv.hoverPitch + dp), lo = run(rt, hv.hoverPitch - dp), arm = sub(rt.pos, cm);
+        const dF = mul(sub(hi.F, lo.F), 0.5);
+        My += Math.abs(dot(cross(arm, dF), up));
+        T0 += len(run(rt, hv.hoverPitch).F);
+      }
+      tail = { rotors: side.length, thrust: T0, moment: My, accel: (My / Math.max(1e-9, I.yaw)) * deg };
+    }
+    return { tail: tail, rotors: rows.length, net: net, total: total, imbalance: total > 0 ? Math.abs(net) / total : 0, balanced: total > 0 && Math.abs(net) / total < 0.05,
       roll: { moment: Mroll, accel: (Mroll / Math.max(1e-9, I.roll)) * deg }, pitch: { moment: Mpitch, accel: (Mpitch / Math.max(1e-9, I.pitch)) * deg }, yaw: { moment: Math.abs(Myaw), accel: (Math.abs(Myaw) / Math.max(1e-9, I.yaw)) * deg }, dp: dp, hoverPitch: hv.hoverPitch };
   }
 
@@ -830,5 +953,5 @@
     return null;
   }
 
-  return { turn: turn, rotorControl: rotorControl, chuteSpeed: chuteSpeed, inertia: inertia, authority: authority, lateral: lateral, rotorLevel: rotorLevel, rotorEnvelope: rotorEnvelope, rotorRun: rotorRun, capOf: capOf, ready: ready, hover: hover, level: level, climb: climb, envelope: envelope, cruise: cruise, takeoff: takeoff, bladePitch: bladePitch, moment: moment, G0: G0, curve: curve, env: env, build: build, aero: aero, thrust: thrust, rotorThrust: rotorThrust, pitchSigns: pitchSigns, orientation: orientation, massProps: massProps, rot: rot, dot: dot, add: add, sub: sub, mul: mul, cross: cross, unit: unit, OXYGEN: OXYGEN };
+  return { dynamics: dynamics, eigen: eigen, turn: turn, rotorControl: rotorControl, chuteSpeed: chuteSpeed, inertia: inertia, authority: authority, lateral: lateral, rotorLevel: rotorLevel, rotorEnvelope: rotorEnvelope, rotorRun: rotorRun, capOf: capOf, ready: ready, hover: hover, level: level, climb: climb, envelope: envelope, cruise: cruise, takeoff: takeoff, bladePitch: bladePitch, moment: moment, G0: G0, curve: curve, env: env, build: build, aero: aero, thrust: thrust, rotorThrust: rotorThrust, pitchSigns: pitchSigns, orientation: orientation, massProps: massProps, rot: rot, dot: dot, add: add, sub: sub, mul: mul, cross: cross, unit: unit, OXYGEN: OXYGEN };
 });

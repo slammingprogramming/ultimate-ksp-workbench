@@ -143,6 +143,8 @@
       },
       /** Does the next stage light an engine? (staging while the last stage still has a moment of fuel left is a hot staging) */
       nextLights() { if (next >= stageNums.length) return false; const s = stageNums[next]; for (let i = 0; i < n; i++) if (alive[i] && P[i].istg === s && P[i].db.eng) return true; return false; },
+      /** Does the next stage let go of anything (a decoupler fires in it)? Such a stage is never fired early: it would drop parts that still work. */
+      nextSeparates() { if (next >= stageNums.length) return false; const s = stageNums[next]; for (let i = 0; i < n; i++) if (alive[i] && P[i].istg === s && isDec(i)) return true; return false; },
       /** Seconds the propellant within reach of engine i lasts at mdot (t/s). */
       left(i, props, mdot) {
         const ps = props.filter((q) => q[0] !== 'IntakeAir' && dens(q[0]) > 0);
@@ -244,7 +246,7 @@
     // fire stages until something burns (a stage that only holds a clamp or a parachute does not count), and later whenever the lit engines are dry
     function stageUp(first0, hot) {
       let changed = false;
-      for (let guard = 0; guard < 30 && S.hasNext() && (!S.running() || S.jettisonReady() || (hot && S.nextLights())); guard++) {
+      for (let guard = 0; guard < 30 && S.hasNext() && (!S.running() || S.jettisonReady() || (hot && guard === 0 && S.nextLights() && !S.nextSeparates())); guard++) {
         const before = mass;
         const info = S.fire();
         changed = true;
@@ -321,7 +323,7 @@
       if (!ground && s.alt < -5 && vr < 0) { reason = 'it came back down (crashed)'; break; }
       if (!ground && s.V < 25 && s.alt > 150 && vr < 0 && top > 0 && s.alt < top) { reason = 'it stalled and fell'; break; }
       if (!S.running() && !S.hasNext()) { reason = 'out of propellant'; break; }
-      if (ground && pad && t >= 3 && S.hasNext() && S.nextLights()) {            // a pilot whose rocket will not rise presses space again
+      if (ground && pad && t >= 3 && S.hasNext() && S.nextLights() && !S.nextSeparates()) {            // a pilot whose rocket will not rise presses space again
         if (stageUp(false, true)) { rebuild(); continue; }
       }
       if (ground && pad && t >= 6) {
@@ -344,14 +346,15 @@
           // what a pilot does: straight up until about 80 m/s, a small kick over, then hold the nose on the velocity (no angle of attack) and let gravity bend the path
           const want = Math.PI / 2 - opts.kick * DEG;
           if (!kicked && s.V >= (opts.kickV || 80)) kicked = true;
-          if (!kicked) gcmd = Math.PI / 2;
+          if (!kicked) { gcmd = null; phT = Math.PI / 2; }
           else if (s.ga > want + 0.3 * DEG && !turned) { gcmd = null; phT = want; }
           else { turned = true; gcmd = null; phT = s.ga; }
           if (orb.bound && orb.ap >= target * 1.03 && orb.pe < 0.9 * target && vr > 15 && s.alt > 0.3 * top) { thr = 0; phT = s.ga; }
         } else if (pad) {
           const hT = Math.max(0.6 * top, 25000);
           const x = clamp((s.alt - 500) / (hT - 500), 0, 1);
-          gcmd = s.alt < 500 ? Math.PI / 2 : Math.PI / 2 * (1 - Math.pow(x, 0.5));
+          if (s.alt < 500 || s.V < 60) { gcmd = null; phT = Math.PI / 2; }                // straight up while it is slow: the thrust, not the path, holds the nose
+          else gcmd = Math.PI / 2 * (1 - Math.pow(x, 0.5));
           if (orb.bound && orb.ap >= target) gcmd = Math.min(gcmd, 2 * DEG);          // the apoapsis is high enough: level off and build speed
         } else {
           gcmd = clamp((mode === 'rocket' ? 22 : 6) * DEG + 25 * DEG * ((s.q - qMax) / qMax), s.alt < 150 ? 4 * DEG : -2 * DEG, 55 * DEG);     // the rocket phase climbs harder, out of the thick air
@@ -365,12 +368,21 @@
         const gEff = mu / (s.b.r * s.b.r) - (vt * vt) / s.b.r;
         const high = orb.bound && orb.ap >= target * 1.03 && orb.pe < 0.9 * target;       // coast up when the apoapsis is high enough, then burn level at the top
         const hold = high ? Math.max(target, Math.min(orb.ap, s.alt + 2000)) : target;
-        if (high && vr > 15) thr = 0;
-        const vrDes = clamp((hold - s.alt) / 45, -50, Math.min(300, 0.3 * Math.abs(vt) + 100));
+        // coast to the top, but a long burn (a weak stage) starts early so that it is centred on the apoapsis, as a pilot times it: half the burn before, half after
+        let early = false;
+        if (high && vr > 15 && opts.early !== false && orb.ap > 0) {
+          const ra = orb.ap + R, hh = Math.abs(pos[0] * vel[1] - pos[1] * vel[0]), dvNeed = Math.max(0, Math.sqrt(mu / ra) - hh / ra);
+          const burnT = dvNeed / aT, etaAp = vr / Math.max(0.5, gEff);
+          early = burnT > 20 && etaAp <= 0.5 * burnT;
+        }
+        if (high && vr > 15 && !early) thr = 0;
+        const climbCap = Math.min(300, 0.3 * Math.abs(vt) + 100) * (opts.climbScale === undefined ? 1 : opts.climbScale);
+        const vrDes = clamp((hold - s.alt) / 45, -50, climbCap);
+        const vGain = opts.vGain || 0.5;
         // a stage that cannot hold its height (thrust under the net weight) burns along the velocity, as a pilot does, and lets the height go down to a floor above the air
         const floor = top + (opts.floorKm === undefined ? -20 : opts.floorKm) * 1000;
         const weak = opts.weak !== false && aT < gEff && s.alt > floor && vt > 0.3 * Math.sqrt(mu / s.b.r);
-        phT = thr === 0 || weak ? Math.atan2(vr, vt) : Math.asin(clamp((gEff + 0.5 * (vrDes - vr)) / aT, -0.35, 1));
+        phT = thr === 0 || weak ? Math.atan2(vr, vt) : Math.asin(clamp((gEff + vGain * (vrDes - vr)) / aT, -0.35, 1));
       }
 
       // engine mode: stay on air while it carries the craft, then switch (or end if there is no closed cycle). "Carries" = the craft is still gaining
