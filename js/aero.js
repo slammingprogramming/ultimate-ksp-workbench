@@ -1011,5 +1011,72 @@
     return null;
   }
 
-  return { dynamics: dynamics, eigen: eigen, turn: turn, rotorControl: rotorControl, chuteSpeed: chuteSpeed, inertia: inertia, authority: authority, lateral: lateral, rotorLevel: rotorLevel, rotorEnvelope: rotorEnvelope, rotorRun: rotorRun, capOf: capOf, ready: ready, hover: hover, level: level, climb: climb, envelope: envelope, cruise: cruise, takeoff: takeoff, bladePitch: bladePitch, moment: moment, G0: G0, curve: curve, env: env, build: build, aero: aero, thrust: thrust, rotorThrust: rotorThrust, pitchSigns: pitchSigns, orientation: orientation, massProps: massProps, rot: rot, dot: dot, add: add, sub: sub, mul: mul, cross: cross, unit: unit, OXYGEN: OXYGEN };
+  /** Static pitch stability at an altitude and speed. The neutral point is where the aerodynamic forces' change with angle of attack acts: ahead of the centre of mass
+   *  it is unstable. margin = how far the neutral point lies behind the centre of mass (m, positive = stable), measured along the craft's forward axis, as a share of
+   *  the craft's length too. Worked out with the propellant full and nearly empty, since the centre of mass moves as the tanks drain, and at the trimmed angle of attack.
+   *  opts: fuel (0..1, the state to report first), alphaMax. Returns null when the craft cannot fly level there. */
+  function stability(model, body, alt, V, opts) {
+    opts = opts || {};
+    const a = env(body, alt);
+    let lo = Infinity, hi = -Infinity;
+    for (const e of model.parts) { const p = dot(e.pos, model.f); if (p < lo) lo = p; if (p > hi) hi = p; }
+    const length = Math.max(1, hi - lo);
+    const at = (frac) => {
+      const lv = level(model, body, alt, V, { fuel: frac, alphaMax: opts.alphaMax });
+      if (!lv.ok) return null;
+      const mp = ready(model, frac), cm = mp.cm, al = lv.alpha;
+      const r1 = aero(model, a, V, al + 0.5, lv.delta, cm), r0 = aero(model, a, V, al - 0.5, lv.delta, cm);
+      const dL = r1.L - r0.L, dM = r1.Mpitch - r0.Mpitch;                    // per degree
+      if (!(Math.abs(dL) > 1e-9)) return { frac: frac, alpha: al, dL: dL, dM: dM, margin: null, stable: dM < 0, cm: dot(cm, model.f), trimmed: lv.trimmed };
+      const margin = -dM / dL;                                                // m behind the centre of mass; sign: dM and dL in kN m and kN per degree
+      return { frac: frac, alpha: al, dL: dL, dM: dM, margin: margin, share: margin / length, stable: dM < 0, cm: dot(cm, model.f), np: dot(cm, model.f) - margin, trimmed: lv.trimmed, mass: mp.mass };
+    };
+    const f0 = opts.fuel === undefined ? model.fuel : opts.fuel;
+    const full = at(f0), empty = at(Math.min(f0, 0.05));
+    if (!full) return null;
+    return { full: full, empty: empty, length: length, V: V, alt: alt, shift: empty ? full.cm - empty.cm : null };
+  }
+
+  /** The speeds that matter at one altitude, from level flight solved over a range of speeds with the propellant at opts.fuel: the stall (slowest level speed), the top speed,
+   *  the best glide (highest lift over drag, engines off, so the glide ratio and the sink rate), the speed for the longest range (most distance per tonne of propellant,
+   *  or per charge unit for an electric craft) and the longest endurance (least flow). Returns null when the craft cannot fly level anywhere there. */
+  function speeds(model, body, alt, opts) {
+    opts = opts || {};
+    const list = opts.speeds || (() => { const o = []; for (let v = 20; v <= 1500; v *= 1.1) o.push(Math.round(v)); return o; })();
+    let stall = null, vmax = null, glide = null, range = null, endur = null;
+    for (const V of list) {
+      const lv = level(model, body, alt, V, { fuel: opts.fuel, alphaMax: opts.alphaMax });
+      if (!lv.ok) continue;
+      if (stall === null) stall = V;
+      if (!glide || lv.ld > glide.ld) glide = { V: V, ld: lv.ld, sink: V / Math.max(1e-9, lv.ld), alpha: lv.alpha };
+      if (lv.excess < 0) continue;
+      vmax = V;
+      const share = lv.thrustAvailable > 0 ? lv.thrustNeeded / lv.thrustAvailable : 0;
+      let flow = lv.fuelFlow * share, unit = 't', electric = false;
+      if (!(flow > 0) && lv.ec) { flow = lv.ec * (lv.rotors ? 1 : share); unit = 'charge'; electric = true; }
+      if (!(flow > 0)) continue;
+      const row = { V: V, flow: flow, perUnit: V / flow, unit: unit, electric: electric, throttle: lv.throttle, alpha: lv.alpha };
+      if (!range || row.perUnit > range.perUnit) range = row;
+      if (!endur || row.flow < endur.flow) endur = row;
+    }
+    if (stall === null) return null;
+    return { alt: alt, stall: stall, vmax: vmax, glide: glide, range: range, endurance: endur };
+  }
+
+  /** Cruising altitudes: the speeds at each altitude and which gives the longest range, the longest endurance, the highest top speed. Returns { rows, bestRange, bestEndurance, fastest }
+   *  (rows carry the altitude and `speeds`' fields). opts: alts (m), fuel. */
+  function cruiseAltitudes(model, body, opts) {
+    opts = opts || {};
+    const top = (Data.ATMOSPHERES[body.id] || { depth: 0 }).depth;
+    const alts = opts.alts || Array.from({ length: 13 }, (_, i) => Math.round((i * top * 0.55) / 12 / 100) * 100);
+    const rows = [];
+    for (const alt of alts) {
+      const s = speeds(model, body, alt, { fuel: opts.fuel, alphaMax: opts.alphaMax, speeds: opts.speeds });
+      if (s) rows.push(s);
+    }
+    const best = (f, dir) => rows.filter((r) => f(r) !== null && f(r) !== undefined).reduce((b, r) => (!b || dir * (f(r) - f(b)) > 0 ? r : b), null);
+    return { rows: rows, bestRange: best((r) => r.range && r.range.perUnit, 1), bestEndurance: best((r) => r.endurance && r.endurance.flow, -1), fastest: best((r) => r.vmax, 1) };
+  }
+
+  return { stability: stability, speeds: speeds, cruiseAltitudes: cruiseAltitudes, dynamics: dynamics, eigen: eigen, turn: turn, rotorControl: rotorControl, chuteSpeed: chuteSpeed, inertia: inertia, authority: authority, lateral: lateral, rotorLevel: rotorLevel, rotorEnvelope: rotorEnvelope, rotorRun: rotorRun, capOf: capOf, ready: ready, hover: hover, level: level, climb: climb, envelope: envelope, cruise: cruise, takeoff: takeoff, bladePitch: bladePitch, moment: moment, G0: G0, curve: curve, env: env, build: build, aero: aero, thrust: thrust, rotorThrust: rotorThrust, pitchSigns: pitchSigns, orientation: orientation, massProps: massProps, rot: rot, dot: dot, add: add, sub: sub, mul: mul, cross: cross, unit: unit, OXYGEN: OXYGEN };
 });

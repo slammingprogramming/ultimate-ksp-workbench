@@ -12,9 +12,12 @@
  *    by skin thermal mass * exposed share; skin radiates sigma * T^4 * emissivity * area; the skin and the core exchange heat by conduction;
  *  - ablator: above its threshold temperature it burns loss = lossConst * exp(lossExp / skin T) * its capacity (units per second), carrying away
  *    pyrolysisLossFactor * specific heat * (loss * density) kW from the skin, and conducts only reentryConductivity into the craft while it faces the air.
- * Simplified (said in the docs): the shock cones are worked out for parts on the flow axis from their bounding boxes; one skin temperature per part (no separate
- * exposed and unexposed skin); sunlight and heat from the planet are left out; links between parts use a contact area estimated from the stack nodes; engine heat is not
- * included. Nothing here is compared with a real flight.
+ * The craft keeps three temperatures per part as the game does (core, exposed skin, unexposed skin), moved in 0.05 s sub-steps with the game's convergence factor (0.63) on
+ * every convection and conduction flux: skin to skin inside the part, each skin to the core, core to core and skin to skin between attached parts through the attachment
+ * faces (a shielded part conducts at 0.01), the sun (flux from the distance to the star, split between the skins by how much of the light faces the air) and the light of
+ * a planet (given by the caller). Engines heat their cores.
+ * Simplified (said in the docs): the shock cones are worked out from the parts' bounding boxes (the game's cone tests are ported, its exact mesh-based areas are not);
+ * the planet's own heat and light model is a flux the caller gives, not the game's body model. Nothing here is compared with a real flight.
  */
 (function (root, factory) {
   if (typeof module === 'object' && module.exports) module.exports = factory(require('./flight-data.js'), require('./career-data.js'), require('./aero.js'));
@@ -135,7 +138,26 @@
   }
 
   // ---- the craft ---------------------------------------------------------------------------------------------------------------------------
-  /** Thermal state of every part of a built craft model (Aero.build): masses, areas, limits, ablator stock. opts: fuel (0..1 of the burnable propellant left, default 0.1), startT (K, 300). */
+  /** The game's CalculateDensityThermalLerp: how far the air next to a part has thinned towards space, 0 (dense) to 1 (vacuum). The density is taken behind the shock above Mach 1. */
+  function densityLerp(rho, mach, gamma) {
+    let d = rho;
+    if (mach > 1) { const m2 = mach * mach; d = rho * ((gamma + 1) * m2) / (2 + (gamma - 1) * m2); }
+    if (d < 0.0625) return 1 - Math.sqrt(Math.sqrt(Math.max(0, d)));
+    if (d < 0.25) return 0.75 - Math.sqrt(d);
+    return 0.0625 / d;
+  }
+
+  /** Sunlight on a craft: the flux (W/m2) at a distance from the middle of the star, as the game computes it. The game's luminosity is the flux at the home world's orbit times
+   *  the area of the sphere through it, and the distance it divides by is measured to the star's surface (CalculateSunBodyFlux), so a little more reaches the craft than
+   *  the figure at home: 1,414 W/m2 at the home world's orbit instead of 1,360. */
+  function solarFlux(distance, opts) {
+    opts = opts || {};
+    const home = opts.homeOrbit || 13599840256, R = opts.starRadius === undefined ? 261600000 : opts.starRadius, d = Math.max(1, distance - R);
+    return K.solarLuminosityAtHome * (home * home) / (d * d);
+  }
+
+  /** Thermal state of every part of a built craft model (Aero.build): masses, areas, limits, ablator stock. Every part has a core, an exposed skin and an unexposed skin (the
+   *  game's Part.temperature, skinTemperature and skinUnexposedTemperature). opts: fuel (0..1 of the burnable propellant left, default 0.1), startT (K, 300). */
   function prepare(model, opts) {
     opts = opts || {};
     const frac = opts.fuel === undefined ? 0.1 : opts.fuel, T0 = opts.startT === undefined ? 300 : opts.startT;
@@ -151,101 +173,224 @@
       const core = Math.max(0.1, mass * shc - skinMass);
       const ab = th.ablator && th.ablator.res ? th.ablator : null;
       const abRes = ab && e.p.res && e.p.res[ab.res] ? e.p.res[ab.res] : null;
+      const emissive = th.emissive === undefined ? 0.4 : th.emissive;
       parts.push({
         e: e, i: e.i, id: e.id, mass: mass, area: area, corners: corners(e), skinMass: skinMass, core: core,
-        skinT: T0, coreT: T0, peakSkin: T0, peakCore: T0,
+        skinT: T0, skinU: T0, coreT: T0, peakSkin: T0, peakCore: T0, exposed: false, frac: 1,
         maxT: th.maxTemp === undefined ? 2000 : th.maxTemp, skinMax: th.skinMaxTemp === undefined || th.skinMaxTemp < 0 ? (th.maxTemp === undefined ? 2000 : th.maxTemp) : th.skinMaxTemp,
-        emissive: th.emissive === undefined ? 0.4 : th.emissive, cond: th.cond === undefined ? 0.12 : th.cond, convConst: th.convConst === undefined ? 1 : th.convConst,
-        skinIntMult: th.skinIntMult === undefined ? 1 : th.skinIntMult,
+        emissive: emissive, absorb: th.absorptive === undefined || th.absorptive < 0 ? emissive : th.absorptive,
+        cond: th.cond === undefined ? 0.12 : th.cond, convConst: th.convConst === undefined ? 1 : th.convConst,
+        skinIntMult: th.skinIntMult === undefined ? 1 : th.skinIntMult, skinSkinMult: th.skinSkinMult === undefined ? 1 : th.skinSkinMult,
+        shielded: !e.cube,
         ab: ab && abRes ? { cfg: ab, units: abRes[0], max: abRes[1] || abRes[0], start: abRes[0], density: (CD.resources[ab.res] || {}).density || 0.001, hsp: (K.hsp || {})[ab.res] || 400, orig: th.cond === undefined ? 0.12 : th.cond } : null,
         mult: { temp: 1, coeff: 1, area: 1 }, frontal: 0,
       });
     }
-    // heat links: parts joined at a stack or surface attachment; contact area from the smaller part's end face (an estimate: the game takes it from the node sizes)
+    // heat links: parts joined at a stack or surface attachment. The game's contact area is the area of the drag-cube face that looks at the neighbour (AttachNode.contactArea of
+    // the node on the hotter part's side), so each link keeps the face area of both ends and the face that looks at the other part.
     const byIdx = {}; parts.forEach((p) => { byIdx[p.i] = p; });
+    const toward = (q, o) => {
+      const l = A.rot(conj(q.e.q), sub(o.e.pos, q.e.pos));
+      let best = -1, bi = 0;
+      for (let k = 0; k < 6; k++) { const d = dot(l, FACE[k]); if (d > best) { best = d; bi = k; } }
+      return Math.max(0.01, (q.e.area && q.e.area[bi]) || 0.01);
+    };
     const links = [];
+    const seen = new Set();
     for (const p of parts) {
-      for (const idx of Object.values(p.e.p.att || {})) {
-        const o = byIdx[idx]; if (!o || o === p || p.i > o.i) continue;
-        const face = (q) => { const a = q.e.area || []; return Math.max(0.01, Math.min.apply(null, [a[2] || 0, a[3] || 0, a[0] || 0].filter((x) => x > 0).concat([1]))); };
-        links.push([p, o, Math.min(face(p), face(o))]);
+      // stack nodes (attN), and the parent link, which also covers surface attachments
+      const nb = Object.values(p.e.p.att || {});
+      if (p.e.p.parent >= 0 && p.e.p.parent !== undefined) nb.push(p.e.p.parent);
+      for (const idx of nb) {
+        const o = byIdx[idx]; if (!o || o === p) continue;
+        const key = Math.min(p.i, o.i) + ':' + Math.max(p.i, o.i);
+        if (seen.has(key)) continue; seen.add(key);
+        links.push({ a: p, b: o, areaA: toward(p, o), areaB: toward(o, p) });
       }
     }
     return { parts: parts, links: links, t: 0, flown: 0 };
   }
 
-  /** One integration step of dt seconds. env: { rho, V (m/s), mach, T (air temperature, K), vh (flow direction in craft axes), body {shock, convection}, redo (re-run the occlusion) }. */
+  /** The unified skin temperature of a part (the game's GetUnifiedSkinTemp): the two skins weighted by their share of the area. */
+  const unified = (p) => (p.exposed && p.frac < 1 ? p.skinT * p.frac + p.skinU * (1 - p.frac) : p.skinT);
+
+  /**
+   * One step of dt seconds (the thermal state is integrated in sub-steps of 0.05 s, the game's own fixed step being 0.02 s, with the game's convergence factor on every
+   * conduction and convection flux).
+   * env: { rho, V (m/s), mach, T (air temperature, K), vh (flow direction in craft axes), body {shock, convection}, gamma, engines {part index: throttle 0..1}, redo (re-run the
+   * occlusion), sun { flux (W/m2, see solarFlux), dir (unit vector from the craft to the sun in craft axes) or avg: true for a craft that rolls (every part sees a quarter of its area) },
+   * planet { flux (W/m2 of emitted and reflected light at the craft), dir (towards the planet's middle) } }.
+   */
   function step(st, env, dt) {
     const eng = env.engines || {};
-    const a = air(env.rho, env.V, env.mach, env.T, env.body);
-    if (env.redo !== false) occlusion(st.parts, env.vh, env.mach);
+    const mach = env.mach, a = air(env.rho, env.V, mach, env.T, env.body);
+    if (env.redo !== false) {
+      if (mach > 1) occlusion(st.parts, env.vh, mach);
+      else for (const p of st.parts) p.mult = { temp: 1, coeff: 1, area: 1 };      // the game only works out shock shading above Mach 1
+    }
     const turbT = (cd) => { const re = env.rho * env.V * cd; return re <= K.turbulentConvectionStart ? 1 : re >= K.turbulentConvectionEnd ? K.turbulentConvectionMult : lerpU(1, K.turbulentConvectionMult, (re - K.turbulentConvectionStart) / (K.turbulentConvectionEnd - K.turbulentConvectionStart)); };
-    // the background the skin radiates to: the air (or the shock layer on the exposed side) in dense air, the cold of space as the air thins; the share is
-    // 0.0625 over the density behind the shock (the game's CalculateDensityThermalLerp)
-    const gm = env.gamma || 1.4, rho2 = env.mach > 1 ? env.rho * (gm + 1) * env.mach * env.mach / ((gm - 1) * env.mach * env.mach + 2) : env.rho;
-    const dtl = rho2 > 0 ? clamp01(0.0625 / rho2) : 1;
+    const dtl = densityLerp(env.rho, mach, env.gamma || 1.4);
+    // the background the skin radiates to (CalculateBackgroundRadiationTemperature): the air (the shock-heated air on the exposed side) in dense air, space as the air thins
     const bg = lerpU(env.T, K.spaceTemperature, dtl), bgShock = lerpU(a.extT, K.spaceTemperature, dtl);
-    const core = new Map();
+    const inAir = env.rho > 0, sun = env.sun || null, planet = env.planet || null, nv = unit(env.vh || [0, 0, 1]);
+    const conv = K.thermalConvergenceFactor, SC = K.conductionFactor * 10, half = 0.5;
+    const fine = (K.skinSkinConductionFactor), skinInt = K.skinInternalConductionFactor, shieldedF = K.shieldedConductionFactor;
+
+    // ---- geometry that holds for the whole step: which part of each skin is in the air, the convective coefficient, the light that falls on it -------------------------
     for (const p of st.parts) {
       const e = p.e;
-      let exposed = 0, cd = 0, wsum = 0;
-      if (e.cube && p.area > 0) {
-        const vl = A.rot(conj(e.q), env.vh);
-        const mult = A.curve(P.mult, env.mach), tail = A.curve(P.tail, env.mach), surf = A.curve(P.surface, env.mach), tip = A.curve(P.tip, env.mach);
-        for (let k = 0; k < 6; k++) {
-          const d = dot(vl, FACE[k]), tt = (d + 1) / 2;
-          const m = (tt <= 0.5 ? tail + (surf - tail) * clamp01(tt * 2) : surf + (tip - surf) * clamp01((tt - 0.5) * 2)) * mult;
-          const s = e.area[k] * m;
-          exposed += s;
-          let c = e.cube.cd[k]; if (c < 1) c = Math.pow(A.curve(P.cd, c), A.curve(P.cdPower, env.mach));
-          cd += s * c; wsum += s;
-          if (k === 3) p.frontal = d;
+      p.g = null;
+      if (p.skinU < K.spaceTemperature) p.skinU = p.skinT;
+      if (!(p.area > 0) || !e.cube) { p.q = 0; p.conv = 0; p.convA = 0; continue; }
+      let exposedA = 0, cd = 0, wsum = 0;
+      const vl = A.rot(conj(e.q), env.vh);
+      const mult = A.curve(P.mult, mach), tail = A.curve(P.tail, mach), surf = A.curve(P.surface, mach), tip = A.curve(P.tip, mach);
+      for (let k = 0; k < 6; k++) {
+        const d = dot(vl, FACE[k]), tt = (d + 1) / 2;
+        const m = (tt <= 0.5 ? tail + (surf - tail) * clamp01(tt * 2) : surf + (tip - surf) * clamp01((tt - 0.5) * 2)) * mult;
+        const s = e.area[k] * m;
+        exposedA += s;
+        let c = e.cube.cd[k]; if (c < 1) c = Math.pow(A.curve(P.cd, c), A.curve(P.cdPower, mach));
+        cd += s * c; wsum += s;
+        if (k === 3) p.frontal = d;
+      }
+      cd = wsum > 0 ? cd / wsum : 0.5;
+      const radArea = Math.max(p.area, 0.001);
+      const convArea = lerp(radArea, exposedA, -K.fullConvectionAreaMin + (mach - K.fullToCrossSectionLerpStart) / (K.fullToCrossSectionLerpEnd - K.fullToCrossSectionLerpStart)) * p.mult.area;
+      // SetSkinProperties: the share of the skin in the air; a part that is shaded away entirely, or in a vacuum, keeps one skin
+      let fr = 1, hasExp = false;
+      if (inAir) {
+        const f = convArea / radArea;
+        if (f < 0.999 && f === f) { if (f > 0.001) { fr = f; hasExp = true; } else { fr = 0; hasExp = false; } } else { fr = 1; hasExp = true; }
+      }
+      if (hasExp) {
+        if (!p.exposed) { if (fr === 1) p.skinU = p.skinT; p.exposed = true; }
+        const old = p.frac;
+        if (old !== fr && p.skinU !== p.skinT && old > 0 && old < 1 && fr < 1) {   // the share changed: carry the heat between the skins so that no energy is made or lost
+          const unOld = 1 - old, Eexp = p.skinT * old * p.skinMass, Eun = p.skinU * unOld * p.skinMass, dF = fr - old;
+          const tr = dF > 0 ? (dF / unOld) * Eun : (dF / old) * Eexp;
+          p.skinT = (Eexp + tr) / (fr * p.skinMass); p.skinU = (Eun - tr) / ((1 - fr) * p.skinMass);
         }
-        cd = wsum > 0 ? cd / wsum : 0.5;
+        p.frac = fr;
+      } else {
+        if (p.exposed) { p.skinT = unified(p); p.exposed = false; p.skinU = 0; }
+        p.frac = 1;
       }
-      if (!(p.area > 0) || !e.cube) { p.q = 0; continue; }
-      const convArea = lerp(p.area, exposed, -K.fullConvectionAreaMin + (env.mach - K.fullToCrossSectionLerpStart) / (K.fullToCrossSectionLerpEnd - K.fullToCrossSectionLerpStart)) * p.mult.area;
-      const frac = p.area > 0 ? clamp01(convArea / p.area) : 0;
-      // convection
-      let coeff = a.coeff * convArea * 0.001 * p.convConst * p.mult.coeff * turbT(Math.max(0.05, cd));
-      coeff = Math.min(coeff, p.skinMass * Math.max(frac, 1e-3));
-      const extT = lerpU(env.T, a.extT, p.mult.temp);
-      let flux = convArea > 0 ? (extT - p.skinT) * coeff : 0;
-      p.conv = flux; p.convA = convArea;
-      // radiation out of the skin (exposed side sees the shock-heated air, the rest the background)
-      const bgExp = lerpU(bg, bgShock, p.mult.temp), emis = p.emissive * K.radiationFactor * 0.001;
-      flux -= (Math.pow(p.skinT, 4) - Math.pow(bgExp, 4)) * SIGMA * emis * p.area * frac;
-      flux -= (Math.pow(p.skinT, 4) - Math.pow(bg, 4)) * SIGMA * emis * p.area * (1 - frac);
-      // the ablator
-      let lossRate = 0;
-      if (p.ab && p.ab.units > 0 && p.skinT > p.ab.cfg.thresh) {
-        const c = p.ab.cfg;
-        let loss = c.lossConst * Math.exp(c.lossExp / p.skinT) * p.ab.max;           // units per second
-        loss = Math.min(loss, p.ab.units / dt);
-        p.ab.units -= loss * dt;
-        lossRate = loss * p.ab.density * c.pyro * p.ab.hsp;                              // kW: mass rate (t/s) * pyrolysis factor * specific heat (kJ per tonne and K)
-        flux -= lossRate;
+      const g = { radArea: radArea, hasExp: hasExp, fr: p.frac, convArea: hasExp ? convArea : 0, cd: cd };
+      // convection onto the exposed skin: finalCoeff = coefficient * area * 0.001 * constants * shading * turbulence, capped by the exposed skin's thermal mass
+      g.extT = lerpU(env.T, a.extT, p.mult.temp);
+      g.coeff = g.convArea > 0 ? Math.min(a.coeff * g.convArea * 0.001 * p.convConst * p.mult.coeff * turbT(Math.max(0.05, cd)), p.skinMass * p.frac) : 0;
+      g.brtE = lerpU(bg, bgShock, p.mult.temp);
+      g.emis = p.emissive * K.radiationFactor * 0.001;
+      // light from the sun and from the planet (PrecalcRadiation): the part takes in absorptive constant * flux over the area it shows to the light; on a part in the air the
+      // light is split between the skins by how much of it faces the flow
+      g.inE = 0; g.inU = 0;
+      const absorb = p.absorb * K.radiationFactor * 0.001;
+      const faces = (dir) => { const l = A.rot(conj(e.q), dir); let s = 0; for (let k = 0; k < 6; k++) s += e.area[k] * Math.max(0, dot(l, FACE[k])); return s; };
+      const light = (flux, dirArea, nvv) => {
+        if (!(flux > 0) || !(dirArea > 0)) return;
+        const fl = flux * absorb;
+        if (g.hasExp) {
+          const se = Math.min(dirArea, radArea * g.fr * nvv), su = Math.min(dirArea - se, radArea * (1 - g.fr) * (1 - nvv));
+          g.inE += fl * se; g.inU += fl * su;
+        } else g.inE += fl * dirArea;
+      };
+      if (sun && sun.flux > 0) {
+        if (sun.avg || !sun.dir) light(sun.flux, p.area / 4, 0.5);
+        else light(sun.flux, faces(sun.dir), (dot(unit(sun.dir), nv) + 1) / 2);
       }
-      if (p.ab) p.cond = p.mult.area > 0.1 && p.frontal > 0 ? p.ab.cfg.reentryCond : p.ab.orig;
-      // skin and core
-      const condMult = K.conductionFactor * 10 * p.cond;
-      const si = (p.skinT - p.coreT) * p.area * frac * condMult * 0.5 * K.skinInternalConductionFactor * p.skinIntMult;
-      flux -= si;
-      p.skinT = Math.max(K.spaceTemperature, p.skinT + flux / p.skinMass * dt);
-      core.set(p, (core.get(p) || 0) + si);
-      // an engine heats its own core: heatProduction * throttle * 0.025 kelvin per second (ModuleEngines.ThrustUpdate adds that times the part's thermal mass)
-      if (eng[p.i] && p.e.fd.th && p.e.fd.th.engine) core.set(p, core.get(p) + engineHeat(p, eng[p.i], env));
-      p.q = flux; p.loss = lossRate;
+      if (planet && planet.flux > 0) {
+        const f2 = lerp(0, planet.flux, dtl);                        // in thick air the light of the planet does not reach the part
+        if (planet.avg || !planet.dir) light(f2, p.area / 4, 0.5);
+        else light(f2, faces(planet.dir), (dot(unit(planet.dir), nv) + 1) / 2);
+      }
+      p.g = g;
     }
-    // part to part, through the attachment faces
-    for (const [x, y, ca] of st.links) {
-      const cx = K.conductionFactor * 10 * x.cond * y.cond;
-      const f = ca * cx * (y.coreT - x.coreT);
-      core.set(x, (core.get(x) || 0) + f); core.set(y, (core.get(y) || 0) - f);
+
+    // ---- integrate in small steps -----------------------------------------------------------------------------------------------------------------------------
+    const n = Math.max(1, Math.ceil(dt / 0.05)), ds = dt / n;
+    const Fe = new Map(), Fu = new Map(), Fc = new Map(), Fskin = new Map(), Fboth = new Map();
+    const add = (m, p, v) => m.set(p, (m.get(p) || 0) + v);
+    for (let s = 0; s < n; s++) {
+      Fe.clear(); Fu.clear(); Fc.clear(); Fskin.clear(); Fboth.clear();
+      for (const p of st.parts) {
+        const g = p.g;
+        // an engine heats its own core: heatProduction * throttle * 0.025 kelvin per second (ModuleEngines.ThrustUpdate adds that times the part's thermal mass)
+        if (eng[p.i] && p.e.fd.th && p.e.fd.th.engine) add(Fc, p, engineHeat(p, eng[p.i], env));
+        if (!g) continue;
+        const cm = SC * p.cond * half;                                // the part's conductance factor, halved (conductionMult * 0.5 in the game)
+        const mE = p.skinMass * p.frac, mU = p.skinMass * (1 - p.frac);
+        // convection onto the exposed skin
+        let fE = 0, fU = 0;
+        if (g.coeff > 0) { const c = (g.extT - p.skinT) * g.coeff; fE += c * conv; p.conv = c; p.convA = g.convArea; } else { p.conv = 0; p.convA = 0; }
+        // radiation (not scaled by the convergence factor): the exposed skin to the shock-heated background, the unexposed skin to the plain background; light comes in
+        fE += g.inE - (Math.pow(p.skinT, 4) - Math.pow(g.brtE, 4)) * SIGMA * g.emis * g.radArea * p.frac;
+        if (p.exposed && p.frac < 1) fU += g.inU - (Math.pow(p.skinU, 4) - Math.pow(bg, 4)) * SIGMA * g.emis * g.radArea * (1 - p.frac);
+        // the ablator carries heat out of both skins alike (it adds it as a skin flux)
+        let lossRate = 0;
+        if (p.ab && p.ab.units > 0 && p.skinT > p.ab.cfg.thresh) {
+          const c = p.ab.cfg;
+          let loss = c.lossConst * Math.exp(c.lossExp / p.skinT) * p.ab.max;           // units per second
+          loss = Math.min(loss, p.ab.units / ds);
+          p.ab.units -= loss * ds;
+          lossRate = loss * p.ab.density * c.pyro * p.ab.hsp;                              // kW: mass rate (t/s) * pyrolysis factor * specific heat (kJ per tonne and K)
+          add(Fboth, p, -lossRate);
+        }
+        if (p.ab) p.cond = p.mult.area > 0.1 && p.frontal > 0 ? p.ab.cfg.reentryCond : p.ab.orig;
+        p.loss = lossRate;
+        // skin to skin inside the part, and each skin to the core: heat flows from hot to cold and never past the common temperature
+        const flow = (T1, m1, T2, m2, k) => {
+          const w = k * (T1 - T2) * conv;                                    // kW from 1 to 2
+          const lim = Math.abs(T1 - T2) * (m1 * m2) / (m1 + m2) / ds;
+          return Math.abs(w) > lim ? Math.sign(w) * lim : w;
+        };
+        if (p.exposed && p.frac < 1) {
+          const ss = flow(p.skinT, mE, p.skinU, mU, cm * (p.skinSkinMult * fine * Math.min(p.frac, 1 - p.frac) * 2 * Math.sqrt(g.radArea)));
+          fE -= ss; fU += ss;
+          const uc = flow(p.skinU, mU, p.coreT, p.core, g.radArea * (1 - p.frac) * cm * skinInt * p.skinIntMult);
+          fU -= uc; add(Fc, p, uc);
+        }
+        const ec = flow(p.skinT, mE, p.coreT, p.core, p.frac * g.radArea * cm * skinInt * p.skinIntMult);
+        fE -= ec; add(Fc, p, ec);
+        add(Fe, p, fE); add(Fu, p, fU);
+      }
+      // between parts: core to core through the attachment faces, skin to skin through the same faces
+      for (const L of st.links) {
+        const x = L.a, y = L.b;
+        const sh = (!x.g) !== (!y.g);                                           // one of them is shielded from the air and the other not
+        const hot = y.coreT > x.coreT ? y : x, cold = hot === y ? x : y, area = hot === y ? L.areaB : L.areaA;
+        const dT = hot.coreT - cold.coreT;
+        if (dT > 0) {
+          let w = area * SC * hot.cond * cold.cond * (sh ? shieldedF : 1) * dT * conv;
+          const lim = dT * (hot.core * cold.core) / (hot.core + cold.core) / ds;
+          if (w > lim) w = lim;
+          add(Fc, hot, -w); add(Fc, cold, w);
+        }
+        if (x.g && y.g) {
+          const ux = unified(x), uy = unified(y), hs = uy > ux ? y : x, cs = hs === y ? x : y, dS = unified(hs) - unified(cs);
+          if (dS > 0) {
+            const ca = hs === y ? L.areaB : L.areaA;
+            let w = SC * cs.cond * half * hs.cond * cs.skinSkinMult * hs.skinSkinMult * fine * Math.sqrt(ca) * 200 * dS * conv;
+            const lim = dS * (cs.skinMass * hs.skinMass) / (cs.skinMass + hs.skinMass) / ds;
+            if (w > lim) w = lim;
+            add(Fskin, hs, -w); add(Fskin, cs, w);
+          }
+        }
+      }
+      // new temperatures: a flux in kW over a thermal mass in kJ per kelvin
+      for (const p of st.parts) {
+        p.coreT = Math.max(K.spaceTemperature, p.coreT + (Fc.get(p) || 0) / p.core * ds);
+        if (!p.g) continue;
+        const dBoth = (Fboth.get(p) || 0) / p.skinMass * ds, dSkin = (Fskin.get(p) || 0) / p.skinMass * ds;
+        const mE = p.skinMass * p.frac, mU = p.skinMass * (1 - p.frac);
+        p.skinT = Math.max(K.spaceTemperature, p.skinT + (Fe.get(p) || 0) / Math.max(1e-9, mE) * ds + dBoth + dSkin);
+        if (p.exposed && p.frac < 1) p.skinU = Math.max(K.spaceTemperature, p.skinU + (Fu.get(p) || 0) / Math.max(1e-9, mU) * ds + dBoth + dSkin);
+        p.q = (Fe.get(p) || 0);
+      }
     }
     for (const p of st.parts) {
-      p.coreT = Math.max(K.spaceTemperature, p.coreT + (core.get(p) || 0) / p.core * dt);
-      if (p.skinT > p.peakSkin) p.peakSkin = p.skinT;
+      const sk = p.exposed && p.frac < 1 ? Math.max(p.skinT, p.skinU) : p.skinT;
+      if (sk > p.peakSkin) p.peakSkin = sk;
       if (p.coreT > p.peakCore) p.peakCore = p.coreT;
     }
     st.t += dt;
@@ -269,7 +414,7 @@
     const st = prepare(model, { fuel: opts.fuel === undefined ? 1 : opts.fuel, startT: opts.startT });
     const eng = {}; for (const p of st.parts) if (p.e.fd.th && p.e.fd.th.engine && p.e.p.db && p.e.p.db.eng && p.e.p.db.eng.length) eng[p.i] = throttle;
     const dt = opts.dt || 0.5;
-    for (let t = 0; t < seconds; t += dt) step(st, { rho: 0, V: 0, mach: 0, T: K.spaceTemperature, vh: [0, 0, 1], engines: eng, redo: t === 0 }, dt);
+    for (let t = 0; t < seconds; t += dt) step(st, { rho: 0, V: 0, mach: 0, T: K.spaceTemperature, vh: [0, 0, 1], engines: eng, sun: opts.sun > 0 ? { flux: opts.sun, avg: true } : null, redo: t === 0 }, dt);
     const r = report(st); r.engines = Object.keys(eng).length;
     return r;
   }
@@ -285,5 +430,5 @@
     return { rows: rows, failing: rows.filter((r) => r.fails), ok: rows.every((r) => !r.fails) };
   }
 
-  return { burn: burn, engineHeat: engineHeat, air: air, prepare: prepare, step: step, report: report, occlusion: occlusion, constants: K };
+  return { burn: burn, engineHeat: engineHeat, air: air, densityLerp: densityLerp, solarFlux: solarFlux, prepare: prepare, step: step, report: report, occlusion: occlusion, constants: K };
 });

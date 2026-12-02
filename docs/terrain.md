@@ -19,19 +19,15 @@ ground is stored in a save. (What *is* stored per save is the resource seed and 
 
 The result is the height of the ground above the body's sea-level radius at any latitude and longitude, to the metre.
 
-How it was checked: the game's saves hold objects lying on the ground (flags, a Kerbal on EVA, landed craft and debris). Their altitude is the ground height plus a small offset.
-Eight places on Kerbin and the Mun agree with the generator to between 0.5 and 2.4 metres (a landed craft sits a little above the ground, and the game's mesh is a little coarser
-than the function). The checks cover the random generator, the simplex noise, the ridged noise and the Voronoi craters. `test/pqs.test.js` repeats them when you give it your pack
-(`KSP_TERRAIN_PACK=<file> npm test`).
+How it was checked: the saves hold objects lying on the ground (flags, Kerbals on EVA, landed craft, rovers, debris) with their latitude, longitude, altitude, `hgt` (their height above the game's collision mesh) and `nrm` (the ground's normal). Three things come out of them:
 
-What is **not** in the port, and where it shows:
+* **The surface itself is exact.** Vessels that were never loaded since they landed, and fresh debris, are placed by the game at the surface height. Ten of those (seven on Duna, three on Kerbin near the space centre) match the generator to 0.003 m or better: 815.620 against 815.623, 5117.651 against 5117.649, 123.597 against 123.598.
+* **The collision mesh is a lattice about half a metre off the surface.** For 24 flags, Kerbals, rovers and landers on Kerbin, the Mun, Duna, Eve, Dres and Gilly, altitude minus `hgt` (the height of the mesh under the object) agrees with the generator to between 0.02 and 0.9 m, most within 0.45 m. Five heavy craft on Duna (a base of 118 parts, two rovers, a probe) are 1 to 2 m off: they rest on rocks or on their landing gear in ways the saved numbers do not tell. The mesh is a triangle lattice that follows the true ground; its resolution depends on the game's graphics settings and on how close the camera is, so it is not modelled. The generator is the truth the mesh approximates.
+* **Slopes.** The ground normal the game saves for 28 landed objects points within 1 degree of the generator's slope over 10 m for 18 of them and within 2.6 degrees for all but two cases (Gilly, where the mesh is coarse against the small world, and a Mun ship).
 
-* the flat areas and decals of the space centre and the other launch sites and anomaly sites (a place 5 km from the space centre was 50 to 60 m off);
-* the "land classes" of Kerbin (`PQSLandControl`), which shape the polar ice and the sea floor. Two flags planted at the poles stand at 30.4 m in the game, and the generator gives
-  about -1,100 m there. Away from the poles and the space centre the land agrees;
-* the worlds other than Kerbin and the Mun are **not checked** against any height from the game (none of the saves has an object on them). The modules they add (`FlattenOcean`,
-  `VertexHeightOffset`, `VertexHeightNoise`) are applied as read from the game's code, but treat those heights as unverified until the game's Data Export mod gives a reference;
-* Minmus (its modules are of a kind not read yet), and the game's mesh resolution.
+`test/pqs.test.js` repeats the first two checks when you give it your pack (`KSP_TERRAIN_PACK=<file> npm test`), plus the Kerbin poles (30.4 m), Minmus' flats at sea level and its 5.7 km peak.
+
+Everything the game builds the height from is ported: the height maps, simplex, Perlin, ridged and billow noise, the altitude-banded noise layers, the Voronoi craters, Kerbin's land classes (the polar caps, the sea floor), the flat areas and decals of the space centre and the launch sites, the offset, ocean and noise modules of the small worlds, Minmus' planet module and Laythe's map noise. What is not: the collision mesh, and rocks and boulders (Breaking Ground rocks are separate objects).
 
 ## Loading it
 
@@ -42,15 +38,18 @@ python tools/unityscan/unityscan.py "C:\Program Files (x86)\Steam\steamapps\comm
 node scripts/build-terrain-pack.js terrain
 ```
 
-Load `terrain/terrain.pack` (about 13 MB) in the **Exact terrain** card of the Rover routes or Resources tab. It stays in your browser (IndexedDB) and is never sent anywhere.
+Load `terrain/terrain.pack` (about 14 MB) in the **Exact terrain** card of the Rover routes, Landing or Resources tab. It stays in your browser (IndexedDB) and is never sent anywhere.
 
 ## What it adds
 
-* **Rover routes:** "Ground at a point (exact)" gives the height and the slope over 10 m and 100 m at any latitude and longitude. "The route on the exact ground" walks the planned
-  route in steps (every 10 m, or coarser on a very long route), counts the steps steeper than your limit, gives the climb and descent over the real hills and craters, and lists the
-  steepest spots so the waypoints can be nudged. The route itself is still planned over the 128 x 64 cell grid.
-* **Landing:** the details of a picked region gain "Exact ground in this region": a 14 x 14 sample of the region, the slope over 10 m (half and 90 % of the ground) and the share within your landing and staying tilts. The pack card is on the Landing tab too.
+* **Rover routes:** "Ground at a point (exact)" gives the height, the slope over 10 m and 100 m, and what a vessel of a given radius sees under it (see below). "The route on the exact ground" walks the planned route and counts the steps steeper than your limit; "Plan the route on the exact ground" searches again where the cells cannot see (see [rover routes](rover.md)).
+* **Landing:** "Find on the exact ground" runs the search on the exact ground (some seconds): every region of the body is sampled, first on 3 x 3 points and the promising ones on 8 x 8, and the shares within your landing and staying tilts are counted there, for the slope over the width of your vessel. It needs no height map, so it also works on Minmus, Ike, Gilly, Bop and Pol. The details of a region gain "Exact ground in this region" and the footprint below.
 * **Resources:** the exact biome map, which the ore seed needs (see [resources](resources.md)).
 
-Moving the whole route planner onto the exact ground (a path search at metre scale) is the next step. It needs a coarse-to-fine search, because a whole world is far too large to
-search at 10 m.
+### A vessel has a size
+
+The slope over 10 m is not what a lander feels: its legs reach a few metres from the middle and its tilt is that of the plane through them, and an uneven spot costs leg length. `Pqs.footprint(fn, R, lat, lon, { radius, heading })` samples a ring of points at the vessel's radius, fits a plane through them and returns the tilt of the plane, the compass bearing the ground falls towards, the highest-to-lowest difference, how much of it is not a plane (the length a leg or wheel has to make up), and with a heading the pitch and roll. The Landing and Rover tabs show it for the radius you give.
+
+### Without the pack
+
+`js/rough-data.js` ships the slope of the exact ground over 10 m for every cell of the 128 x 64 grid of every world (three percentiles per cell, made from the pack with `scripts/build-slope-data.js`). Landing's plain search and the Rover tab's cell routes use it, so they see craters, ridges and the flat areas (Minmus' Great Flats, Kerbin's polar caps) without any pack, and Minmus, Ike, Gilly, Bop and Pol have slopes at all.

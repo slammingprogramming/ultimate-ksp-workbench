@@ -11,4 +11,14 @@ The **Rendezvous** tab takes two vessels of the Scenario tab that orbit the same
 ## Limits
 
 No manoeuvre-node targeting across a change of sphere of influence, no non-impulsive burns, no thrust or fuel (a long burn costs more than the figure), and the approach is a rule of thumb, not a game rule.
-Docking port alignment (the target marker) is up to the pilot. The code is `js/rendezvous.js`.
+## Docking ports
+
+The card at the bottom of the tab uses the game's own rules for docking ports (`ModuleDockingNode`, read from the game's code: [RESEARCH](RESEARCH.md) section 14). Pick the port of each vessel (and the craft, for its mass), the gap between the two port nodes, the angle off square, the roll error and the relative speed, and it tells you:
+
+* whether the ports **mate** (the node types must be equal: size0 Clamp-O-Tron Jr, size1 Clamp-O-Tron and the inline, shielded and Mk2 ports, size2 Clamp-O-Tron Sr);
+* whether the **magnets** take hold (inside 0.5 m, within 45.6° of facing each other) and whether the port **captures** (inside 6 cm, within 3.6° of square, relative speed 0.3 m/s or less), with each check, its value and its limit;
+* the **pull** of the magnets at several gaps (acquireForce × 0.5 × d / max(d², 0.05) kN on each vessel: 2 kN at 50 cm, strongest near 22 cm) and the speed two vessels of your masses reach on the way in.
+
+Not modelled: contact between the port faces, your RCS, the alignment torque, the roll check of the ports that have one (none of the stock ports do) and which way a port faces on an unusual craft (every port faces along its part's +Y). The game's magnets have no damping in the code that was read, so a light vessel pair reaches the capture range faster than 0.3 m/s from the pull alone: the card says so, as a reason to come in slowly, not as proof that docking fails. Not compared with a docking in the game.
+
+The code is `js/rendezvous.js` (orbits) and `js/docking.js` (ports).

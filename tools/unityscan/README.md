@@ -35,5 +35,4 @@ This is not legal advice.
 
 `--terrain=<folder>` also writes `<folder>/noise.json`: for each body the PQS height modules that sit on top of its height map, in the order the game applies them
 (`VertexHeightMap`, `VertexSimplexHeight`, `VertexSimplexHeightAbsolute`, `VertexHeightNoiseVertHeight`, `VertexHeightNoiseVertHeightCurve2`, `VertexRidgedAltitudeCurve`,
-`VoronoiCraters`), with their numbers (seeds, frequencies, octaves, persistence, deformity, height bands, animation curves). `scripts/build-roughness-data.js` turns them into
-`js/rough-data.js`. The game's random tables are filled at run time, so the file holds settings, not bumps.
+`VoronoiCraters`), with their numbers (seeds, frequencies, octaves, persistence, deformity, height bands, animation curves). The terrain pack (`scripts/build-terrain-pack.js`) carries them, and `js/pqs.js` runs them with the game's own random tables.

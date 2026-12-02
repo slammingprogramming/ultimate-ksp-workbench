@@ -11,7 +11,9 @@ The **Mission files** tab reads a Making History mission and puts it in a form y
 
 ## Limits
 
-* It is a reader and a checker. The game's mission logic is not run: logic blocks (and / or / then), restarts, events, time since another step, and score modifiers are shown but not evaluated.
+* **Walk through** (a card under the steps): the game's own rule for moving through a mission is run, with you ticking the tests you have met (the tests themselves need a flight). One node is active; the nodes connected to it are tried in order; a node passes when any of its test groups passes and a group when all its tests pass; an empty group passes at once, a node with no group at all never passes; the first node that passes becomes active (its score and messages are logged); nodes docked on the active node without tests are activated with it and those with tests take over when they pass; an end node ends the mission, as a success when its end option is Success. Not run: the tests, events, timers (Time Since Node counts as a test you tick) and what the actions do in the world (a spawned vessel is only listed). The walk-through is my reading of the game's `UpdateMission` code; it has not been compared with a play-through.
+* Building a mission file in the app is not offered: the game's file carries ids, flow tables and a check of its own that a hand-built file would have to match; use the Mission Builder in the game and load the result here.
+* Logic blocks (and / or / then), restarts and score modifiers are shown but not evaluated.
 * A mission with branches lists every branch, so the score on offer is the sum over all of them, not what one run earns.
 * "Stages" for your rocket counts the stage rows the delta-v calculation finds, which may differ from the game's staging count.
 * Mission rewards are score only in these files; there is no funds or science reward to add to the Career ledger.

@@ -361,7 +361,7 @@
     const b = P.world.index.get(bodyId);
     const nodes = (P.relays || []).map((n) => Object.assign(clone(n), { tracked: false, planned: false }));
     found.rows.forEach((r, i) => nodes.push({
-      id: 'cand:' + i, name: 'candidate ' + i, tracked: true, loc: { type: 'landed', body: bodyId, lat: r.lat, lon: r.lon, alt: 0 }, antennas: [], powerOverride: { own: P.power || 2e9, relay: P.power || 2e9 },
+      id: 'cand:' + i, name: 'candidate ' + i, tracked: true, loc: { type: 'landed', body: bodyId, lat: r.lat, lon: r.lon, alt: 0 }, antennas: [], powerOverride: { own: P.power || 2e9, relay: 0 },
     }));
     const sim = Sim.createSim({ world: P.world, lookup: P.lookup, settings: Object.assign({}, P.settings, { minSignal: P.minSignal || 0 }), nodes: nodes, trajectory: { t0: P.t0, horizon: 30 * Data.DAY } });
     const dt = Math.max(60, sim.suggestStep(12));
@@ -392,7 +392,7 @@
     const pick = [];
     for (let i = 0; i < count; i++) pick.push(points[Math.round((i * (points.length - 1)) / (count - 1))]);
     const nodes = (P.relays || []).map((n) => Object.assign(clone(n), { tracked: false, planned: false }));
-    pick.forEach((r, i) => nodes.push({ id: 'route:' + i, name: 'route ' + i, tracked: true, loc: { type: 'landed', body: bodyId, lat: r.lat, lon: r.lon, alt: 0 }, antennas: [], powerOverride: { own: opt.power || 5e5, relay: opt.power || 5e5 } }));
+    pick.forEach((r, i) => nodes.push({ id: 'route:' + i, name: 'route ' + i, tracked: true, loc: { type: 'landed', body: bodyId, lat: r.lat, lon: r.lon, alt: 0 }, antennas: [], powerOverride: { own: opt.power || 5e5, relay: 0 } }));
     const sim = Sim.createSim({ world: P.world, lookup: P.lookup, settings: Object.assign({}, P.settings, { minSignal: P.minSignal || 0 }), nodes: nodes, trajectory: { t0: P.t0, horizon: 30 * Data.DAY } });
     const dt = Math.max(60, sim.suggestStep(12));
     const span = Math.min(20 * Data.DAY, Math.max(2 * Data.DAY, (b.rotPeriod || Data.DAY) * 1.05));

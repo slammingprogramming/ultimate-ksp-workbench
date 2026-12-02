@@ -17,6 +17,6 @@ radiators. A Mini drill needs one small panel.
 
 * **The radiator part radiates the heat into space from its own skin.** Its radiating surface is the six faces of its drag cube; the skin loses `sigma * emissive * 0.001 * area * (T^4 - 4^4)` kW and the core passes heat to the skin by conduction (the game's rules in `FlightIntegrator`). A radiator therefore carries the smaller of the game's transfer limit and what it can radiate before it reaches its temperature limit (a small Thermal Control System radiates about 1,350 kW against a 2,500 kW transfer limit). Sunlight and a hot neighbouring part are not included, so a radiator in sun or touching a hot part carries less.
 * The part's own temperature (it warms from the core and cools to space) is not followed; the shut-off check uses the core temperature.
-* Engine and exhaust heating, aerodynamic heating, sunlight and atmosphere are not included.
+* This tab does not follow engine, aerodynamic or sunlight heating; the Aircraft tab has those (engine heat in a long burn, entry heating, sunlight) with the three-temperature part model of docs/RESEARCH.md section 13, and a radiator here does not yet take them from the sun.
 * With no engineer the stock converters and drills run at 5 % of their rated output (the crew bonus base). The game applies the same rule.
 * Not compared with a run in the game yet.

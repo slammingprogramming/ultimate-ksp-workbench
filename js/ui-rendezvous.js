@@ -8,6 +8,9 @@
   const Orb = window.KSPOrbits;
   const Core = window.KSPCore;
   const Rv = window.KSPRendezvous;
+  const Dk = window.KSPDocking;
+  const CD = window.KSPCareerData;
+  const Craft = window.KSPCraft;
   const h = App.h;
   const ms = (v) => v.toFixed(v < 10 ? 1 : 0) + ' m/s';
 
@@ -80,8 +83,58 @@
       }
       out.replaceChildren(...parts);
     }
+    // ---- docking ports: which mate, the limits of the capture, and the pull of the magnets ---------------------------------------------------------
+    const dockBox = h('div', {});
+    root.append(dockBox);
+    function renderDock() {
+      if (!Dk) { dockBox.replaceChildren(h('span')); return; }
+      const D = S().dock, F = App.state.flight, crafts = (F && F.crafts) || [];
+      const portIds = CD.parts.filter((p) => Dk.spec(p.id)).map((p) => [p.id, p.title]);
+      const changed2 = () => { App.saveState(); renderDock(); };
+      const side = (key, mkey, ckey, label) => {
+        const craft = crafts.find((c) => String(c.id) === String(D[ckey]));
+        const cf = h('select', { 'aria-label': label + ' craft' }, [h('option', { value: '', text: 'No craft, set the mass by hand' })].concat(crafts.map((c) => h('option', { value: String(c.id), text: c.name }))));
+        cf.value = craft ? String(craft.id) : '';
+        cf.addEventListener('change', () => {
+          D[ckey] = cf.value === '' ? null : +cf.value;
+          const c2 = crafts.find((c) => String(c.id) === String(D[ckey]));
+          if (c2) { try { D[mkey] = Math.round(Craft.summarize(Craft.parseCraft(c2.text)).mass * 100) / 100; } catch (e) { /* keep the mass */ } }
+          changed2();
+        });
+        const ps = h('select', { 'aria-label': label + ' port' }, portIds.map((o) => h('option', { value: o[0], text: o[1] })));
+        ps.value = D[key];
+        ps.addEventListener('change', () => { D[key] = ps.value; changed2(); });
+        const mi = h('input', { type: 'text', value: String(D[mkey]), size: 6, 'aria-label': label + ' mass', spellcheck: 'false' });
+        mi.addEventListener('change', () => { const v = parseFloat(mi.value); D[mkey] = v > 0 ? v : D[mkey]; changed2(); });
+        return [field(label + ' craft (for the mass)', cf), field(label + ' port', ps), field(label + ' mass t', mi)];
+      };
+      const numIn = (key, label, size) => { const i = h('input', { type: 'text', value: String(D[key]), size: size || 6, 'aria-label': label, spellcheck: 'false' }); i.addEventListener('change', () => { const v = parseFloat(i.value); if (isFinite(v)) D[key] = v; changed2(); }); return i; };
+      const a = Dk.spec(D.a), b = Dk.spec(D.b);
+      const parts = [h('div', { class: 'card' }, h('h3', { text: 'Docking ports' }),
+        h('p', { class: 'hint', text: 'The rules of the game for ports (ModuleDockingNode): two ports mate when their sizes are equal; the magnets act inside 0.5 m and 45° of facing; the port captures inside 6 cm, within 3.6° and at 0.3 m/s or less. Pick the two ports, the masses and the state of the final approach.' }),
+        h('div', { class: 'row' }, ...side('a', 'mA', 'craftA', 'Chaser'), ...side('b', 'mB', 'craftB', 'Target')),
+        h('div', { class: 'row' }, field('Gap between the nodes m', numIn('lateral', 'Distance between the port nodes', 6)), field('Angle off square °', numIn('angle', 'Angle between the ports', 5)), field('Roll error °', numIn('roll', 'Roll error', 5)),
+          field('Relative speed m/s', numIn('speed', 'Relative speed', 5)), field('Closing speed at 0.5 m m/s', numIn('closing', 'Closing speed', 5))))];
+      if (!a || !b) { dockBox.replaceChildren(...parts); return; }
+      const c = Dk.contact(a, b, { dist: D.lateral, angle: D.angle, roll: D.roll, speed: D.speed });
+      const tol = Dk.tolerances(a);
+      const chk = (x) => (x.ok ? 'yes' : 'no');
+      const fmt = (v, u) => (typeof v === 'number' ? v.toFixed(3) + (u ? ' ' + u : '') : String(v));
+      parts.push(h('div', { class: 'card' }, h('h3', { text: c.compatible ? 'The ports mate' : 'These ports do not mate (' + a.type + ' and ' + b.type + ': the sizes must be equal)' }),
+        table(['Check', 'Value', 'Limit', 'Pass'], c.acquire.checks.map((x) => ({ cells: ['Magnets: ' + x.name.toLowerCase(), fmt(x.value, x.unit), fmt(x.limit, x.unit), chk(x)] }))
+          .concat(c.capture.checks.map((x) => ({ cells: ['Capture: ' + x.name.toLowerCase(), fmt(x.value, x.unit), fmt(x.limit, x.unit), chk(x)] })))),
+        h('p', { text: 'The magnets ' + (c.acquire.ok ? 'take hold' : 'do not take hold') + '; the port ' + (c.capture.ok ? 'captures.' : 'does not capture yet.') + ' Capture needs the nodes within ' + (tol.lateral * 100).toFixed(0) + ' cm, within ' + tol.angle.toFixed(1) + '° of square and at ' + tol.speed + ' m/s or less.' })));
+      const F2 = (d) => Dk.pull(a, d);
+      const ap = Dk.approach(a, D.mA, D.mB, { lateral: D.lateral, closing: D.closing });
+      parts.push(h('div', { class: 'card' }, h('h3', { text: 'The pull of the magnets' }),
+        table(['Gap', 'Pull on each vessel', 'Acceleration of one against the other'], [0.5, 0.35, 0.22, 0.1, 0.06].map((d) => ({ cells: [(d * 100).toFixed(0) + ' cm', F2(d).toFixed(2) + ' kN', (F2(d) * (1 / D.mA + 1 / D.mB)).toFixed(2) + ' m/s²'] }))),
+        h('p', { text: 'From the edge of the reach of the magnets at ' + D.closing + ' m/s with a gap of ' + D.lateral + ' m the vessels ' + ap.reason + '.' }),
+        h('p', { class: 'hint', text: 'From the code of the game: the pull is acquireForce × 0.5 × d / max(d², 0.05) kN on each vessel (strongest near 22 cm), with no damping. The contact between the port faces, your own RCS and the alignment torque are not modelled, so a speed above the limit means "light vessels get pulled in hard" and is a reason to come in slowly, not proof that the game fails to dock. Not compared with a docking in the game.' })));
+      dockBox.replaceChildren(...parts);
+    }
     render();
-    return { update: render };
+    renderDock();
+    return { update: () => { render(); renderDock(); } };
   }
 
   App.registerTab('rendezvous', 'Rendezvous', build, 'antennas');

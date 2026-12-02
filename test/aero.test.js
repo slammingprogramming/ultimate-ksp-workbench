@@ -296,3 +296,40 @@ test('rotor control: a rotor that does not point up is a tail rotor with yaw aut
   assert.ok(rc, 'the hover is solved');
   assert.ok(rc.tail && rc.tail.rotors === 1 && rc.tail.accel >= 0, JSON.stringify(rc.tail));
 });
+
+test('stability: the neutral point sits behind the centre of mass of a jet, and the speeds and altitudes come out in order', () => {
+  const model = Aero.build(jet(3), { mode: 'air' });
+  const st = Aero.stability(model, KERBIN, 3000, 200, { fuel: 1 });
+  assert.ok(st && st.full, 'level flight exists at 200 m/s');
+  assert.ok(isFinite(st.full.margin) && st.length > 3);
+  assert.strictEqual(st.full.stable, st.full.margin > 0, 'stable exactly when the neutral point is behind the centre of mass');
+  assert.ok(st.empty && Math.abs(st.full.cm - st.empty.cm) < st.length, 'the centre of mass moves a little as the tanks drain');
+  const sp = Aero.speeds(model, KERBIN, 3000, { fuel: 1 });
+  assert.ok(sp.stall < sp.vmax, 'stall below top speed: ' + sp.stall + ' ' + sp.vmax);
+  assert.ok(sp.glide.ld > 3 && sp.glide.V >= sp.stall, 'a best glide ratio');
+  assert.ok(sp.range && sp.endurance && sp.endurance.V <= sp.range.V + 1e-9, 'the slowest-burn speed is not faster than the longest-range one');
+  const ca = Aero.cruiseAltitudes(model, KERBIN, { fuel: 1, alts: [1000, 5000, 9000] });
+  assert.ok(ca.rows.length >= 2 && ca.bestRange && ca.fastest, 'rows and a best altitude');
+});
+
+test('robotics: a hinge with a load on its top node reports the torque it holds, its range and speed', () => {
+  const Robotics = require('../js/robotics.js');
+  const c = Craft.parseCraft(craftText([
+    { part: 'mk1pod.v2', pos: [0, 0, 0], link: [1] },
+    { part: 'hinge_01', pos: [0, 0, -1], rot: NOSE, link: [2] },
+    { part: 'fuelTank', pos: [0, 0, -2.5], rot: NOSE, res: { LiquidFuel: [360, 360], Oxidizer: [440, 440] } },
+  ]));
+  const model = Aero.build(c, { mode: 'air' });
+  const r = Robotics.check(c, model, { gm: 3.5316e12, radius: 600000 }, { fuel: 1 });
+  assert.strictEqual(r.rows.length, 1);
+  const x = r.rows[0];
+  assert.strictEqual(x.kind, 'hinge');
+  assert.ok(x.movingMass > 4 && x.movingMass < 4.5, 'the tank hangs on the servo: ' + x.movingMass);
+  assert.ok(x.lever > 0.5 && x.lever < 2.5, 'lever ' + x.lever);
+  assert.ok(Math.abs(x.load - x.movingMass * r.g * x.lever) < 1e-9, 'torque = weight x lever');
+  assert.strictEqual(x.holds, x.load <= x.motor);
+  assert.ok(x.range === 180 && x.vmax === 180 && Math.abs(x.traverseTime - 1) < 1e-9, 'range and speed of the G-11');
+  assert.ok(x.ec > 0 && x.ecTooltip > 0);
+  const moon = Robotics.check(c, model, { gm: 6.5138398e10, radius: 200000 }, { fuel: 1 }).rows[0];
+  assert.ok(moon.load < x.load / 3, 'a smaller world loads it less');
+});

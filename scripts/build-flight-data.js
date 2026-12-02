@@ -116,7 +116,7 @@ for (const f of files) {
     }
     const bl = num(kv(n, 'bodyLiftMultiplier'));
     if (bl !== undefined) rec.bodyLift = bl;
-    const lifts = [], intakes = [], jets = [], rotors = [], wheels = [];
+    const lifts = [], intakes = [], jets = [], rotors = [], wheels = [], docks = [], servos = [], susp = [];
     for (const m of kids(n, 'MODULE')) {
       const mn = kv(m, 'name');
       if (mn === 'ModuleLiftingSurface' || mn === 'ModuleControlSurface' || mn === 'ModuleAeroSurface') {
@@ -156,6 +156,22 @@ for (const f of files) {
         const tq = kid(m, 'torqueCurve');
         const tcurve = tq ? tq.vals.filter((v) => v[0] === 'key').map((v) => v[1].split('//')[0].trim().split(/\s+/).map((x) => r6(+x)).slice(0, 2)).filter((k) => k.length === 2 && k.every(isFinite)) : undefined;
         wheels.push({ kind: 'motor', drive: num(kv(m, 'wheelSpeedMax')), torque: tcurve && tcurve.length ? tcurve : undefined, resp: num(kv(m, 'driveResponse')), ec: (kids(m, 'INPUT_RESOURCE').concat(kids(m, 'RESOURCE')).map((c) => num(kv(c, 'rate') !== undefined ? kv(c, 'rate') : kv(c, 'Ratio'), 0))[0]) });
+      } else if (mn === 'ModuleDockingNode') {
+        // only what the file sets; the game's defaults (ModuleDockingNode constructor) live in js/docking.js
+        const d = { type: kv(m, 'nodeType') || 'size1', ref: kv(m, 'referenceAttachNode') || undefined, ctl: kv(m, 'controlTransformName') || undefined };
+        for (const k of ['acquireRange', 'acquireMinFwdDot', 'acquireMinRollDot', 'acquireForce', 'acquireTorque', 'acquireTorqueRoll', 'acquireForceTweak', 'captureRange', 'captureMinFwdDot', 'captureMinRollDot', 'captureMaxRvel', 'undockEjectionForce', 'minDistanceToReEngage']) if (kv(m, k) !== undefined) d[k] = num(kv(m, k));
+        if (kv(m, 'gendered') !== undefined) d.gendered = bool(kv(m, 'gendered'), false) ? 1 : 0;
+        if (kv(m, 'snapRotation') !== undefined) d.snap = bool(kv(m, 'snapRotation'), false) ? 1 : 0;
+        if (kv(m, 'canRotate') !== undefined) d.rotate = bool(kv(m, 'canRotate'), false) ? 1 : 0;
+        if (kv(m, 'maxMotorOutput') !== undefined) d.motor = num(kv(m, 'maxMotorOutput'));
+        docks.push(d);
+      } else if (mn === 'ModuleRoboticServoHinge' || mn === 'ModuleRoboticServoPiston' || mn === 'ModuleRoboticRotationServo') {
+        const two = (k) => (kv(m, k) || '').split(',').map(Number).filter((x) => isFinite(x));
+        servos.push({ kind: mn === 'ModuleRoboticServoHinge' ? 'hinge' : mn === 'ModuleRoboticServoPiston' ? 'piston' : 'rotation', motor: num(kv(m, 'maxMotorOutput')), tv: two('traverseVelocityLimits'),
+          hard: two('hardMinMaxLimits'), soft: two('softMinMaxAngles').length ? two('softMinMaxAngles') : two('softMinMaxExtension'), eff: num(kv(m, 'efficiency'), 0.75), base: num(kv(m, 'baseResourceConsumptionRate')),
+          ref: num(kv(m, 'referenceConsumptionVelocity')), perKN: num(kv(m, 'motorizedMassPerKN')), servoMass: num(kv(m, 'servoMass')), cmScale: num(kv(m, 'connectedMassScale')), axis: kv(m, 'mainAxis') || undefined, top: kv(m, 'servoAttachNodes') || undefined });
+      } else if (mn === 'ModuleWheelSuspension') {
+        susp.push({ dist: num(kv(m, 'suspensionDistance')), offset: num(kv(m, 'suspensionOffset')), spring: num(kv(m, 'springRatio')), damper: num(kv(m, 'damperRatio')), target: num(kv(m, 'targetPosition')), maxTravel: num(kv(m, 'suspensionDistance')) });
       } else if (mn === 'ModuleWheelBase') {
         wheels.push({ kind: 'base', radius: num(kv(m, 'radius')), mass: num(kv(m, 'mass')), friction: num(kv(m, 'frictionModel')), grip: num(kv(m, 'gripMult')), peak: num(kv(m, 'frictionPeak')), limit: num(kv(m, 'frictionLimit')), adherent: num(kv(m, 'frictionAdherent')), peakStart: num(kv(m, 'peakStart')), limitStart: num(kv(m, 'limitStart')), type: kv(m, 'wheelType') });
       }
@@ -181,6 +197,9 @@ for (const f of files) {
     if (jets.some((j) => j.vel || j.atm || j.flow || j.isp)) rec.eng = jets;
     if (rotors.length) rec.rotor = rotors;
     if (wheels.length) rec.wheel = wheels;
+    if (docks.length) rec.dock = docks;
+    if (servos.length) rec.servo = servos;
+    if (susp.length) rec.susp = susp;
     parts[id] = rec;
   }
 }

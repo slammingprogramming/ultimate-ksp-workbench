@@ -7,6 +7,7 @@
   const App = window.KSPApp;
   const MF = window.KSPMissionFile;
   const h = App.h;
+  const walks = {};                                                     // mission id -> { st, met } of the walk-through (this visit only)
   let loaded = [];                                                      // parsed missions of this visit (not stored: the files are large)
 
   function build(root) {
@@ -61,6 +62,31 @@
           res ? (res.length ? h('div', { class: 'scroll' }, h('table', {}, h('thead', {}, h('tr', {}, ['Rule', 'Your rocket', ''].map((t) => h('th', { text: t })))),
             h('tbody', {}, res.map((r) => h('tr', {}, h('td', { text: r.rule }), h('td', { text: r.have }), h('td', { class: r.ok ? 'good' : 'bad', text: r.ok ? 'OK' : 'Breaks the rule' })))))) : h('p', { class: 'hint', text: 'This vessel has no rules to check.' })) : null));
       });
+
+      // walk through: you say which tests are met, the game's rules say which node comes next
+      {
+        let w = walks[m.id];
+        const body = [];
+        const settle = () => { MF.settle(m, w.st, w.met); render(); };
+        if (!w) {
+          body.push(h('p', { class: 'hint', text: 'Walk through the mission the way the game runs it: one node is active, the nodes connected to it are tried in order, and the first whose tests are met becomes the active node (its score, messages and vessels are logged). The tests need the flight, so you tick the ones you have met.' }),
+            h('button', { class: 'btn', type: 'button', onclick: () => { walks[m.id] = { st: MF.start(m), met: new Set() }; w = walks[m.id]; settle(); } }, 'Start the walk-through'));
+        } else {
+          const st = w.st, act = m.byId[st.active];
+          body.push(h('p', { text: (st.done ? 'The mission has ended: ' + (st.done.success ? 'success' : 'failure') + '. ' : 'Active step: ' + (act && act.title || '(untitled)') + '. ') + 'Score so far ' + st.score + ' of the ' + m.score + ' on offer across every branch.' }));
+          const pend = MF.pending(m, st, w.met);
+          if (!st.done) {
+            body.push(pend.length ? h('div', {}, pend.map((p) => h('div', { class: 'card' }, h('h4', {}, (p.docked ? 'Watching: ' : 'Next: ') + p.title + (p.end ? ' (ends the mission)' : '')),
+              p.groups.length ? p.groups.map((g, gi) => h('div', {}, gi > 0 ? h('p', { class: 'hint', text: 'or' }) : null, g.length ? g.map((tt) => { const cb = h('input', { type: 'checkbox', 'aria-label': tt.text }); cb.checked = tt.met; cb.addEventListener('change', () => { if (cb.checked) w.met.add(tt.key); else w.met.delete(tt.key); settle(); }); return h('label', { class: 'check' }, cb, ' ' + tt.text); }) : h('p', { class: 'hint', text: 'No test: it passes at once.' })))
+                : h('p', { class: 'hint', text: 'No test group: the game never moves on to this node by itself.' })))) : h('p', { class: 'hint', text: 'No connected nodes: nothing can happen from here.' }));
+          }
+          body.push(h('div', { class: 'scroll' }, h('table', {}, h('thead', {}, h('tr', {}, ['Step', 'How it came about', 'Score', 'What it does'].map((x) => h('th', { text: x })))),
+            h('tbody', {}, st.log.map((l) => h('tr', {}, h('td', { text: l.title }), h('td', { text: l.why }), h('td', { class: 'num', text: l.score ? String(l.score) : '' }), h('td', { text: l.note || '' })))))),
+            h('button', { class: 'btn small ghost', type: 'button', onclick: () => { delete walks[m.id]; render(); } }, 'Start over'));
+        }
+        parts.push(h('div', { class: 'card' }, h('h3', {}, 'Walk through this mission'), ...body,
+          h('p', { class: 'hint', text: 'Rules read from the game (RESEARCH section 12): one active node; connected nodes tried in order; a node passes when any of its test groups passes and a group when all its tests pass; an empty group passes at once; docked nodes are looked at after a step (here on every step). Not run: the tests themselves (altitude, orbit, landing...) need a flight, and the game\'s event nodes and timers are not simulated.' })));
+      }
 
       // objectives in order
       const rows = m.nodes.filter((n) => n.objective || n.tests.some((t) => t.module !== 'TestTimeSinceNode' && t.module !== 'TestEmptyTrue') || n.score || n.vessel).slice(0, 400);

@@ -66,3 +66,35 @@ test('thermal: a burning engine heats its own core by heatProduction x 0.025 kel
   assert.ok(long.rows[0].peakCore > short.rows[0].peakCore, 'it keeps warming');
   assert.ok(Th.burn(model, 20, 0).rows[0].peakCore < 301, 'a stopped engine does not heat');
 });
+
+test('thermal: in the dark a part cools, in the sun a tumbling part settles near (flux / 4 sigma) ^ 0.25', () => {
+  const Aero = require('../js/aero.js');
+  const model = Aero.build(capsule([['fuelTank', 0]]), { mode: 'closed' });
+  const flux = Th.solarFlux(13599840256);
+  assert.ok(flux > 1360 && flux < 1460, 'a little more than the 1,360 W/m2 of the home orbit, as the game measures from the surface of the star: ' + flux);
+  const run = (sun, T0) => {
+    const st = Th.prepare(model, { fuel: 0, startT: T0 });
+    for (let t = 0; t < 16 * 3600; t += 120) Th.step(st, { rho: 0, V: 0, mach: 0, T: 4, vh: [0, 0, 1], sun: sun, redo: false }, 120);
+    return st.parts[0];
+  };
+  const dark = run(null, 300), lit = run({ flux: flux, avg: true }, 150);
+  assert.ok(dark.skinT < 250, 'a part in the dark cools: ' + dark.skinT);
+  const eq = Math.pow(flux / (4 * 5.670373e-8), 0.25);
+  assert.ok(Math.abs(lit.skinT - eq) < 12, 'a tumbling grey part sits near ' + eq.toFixed(0) + ' K: ' + lit.skinT);
+});
+
+test('thermal: heat moves between attached parts and no energy is made on the way', () => {
+  const Aero = require('../js/aero.js');
+  const model = Aero.build(capsule([['fuelTank', 0], ['fuelTank', -1.9]]), { mode: 'closed' });
+  const run = (hot) => {
+    const st = Th.prepare(model, { fuel: 1, startT: 300 });
+    st.parts[0].coreT = hot;
+    const e0 = st.parts.reduce((s, p) => s + p.coreT * p.core + p.skinT * p.skinMass, 0);
+    for (let t = 0; t < 600; t += 10) Th.step(st, { rho: 0, V: 0, mach: 0, T: 4, vh: [0, 0, 1], redo: false }, 10);
+    return { st: st, e0: e0, e1: st.parts.reduce((s, p) => s + p.coreT * p.core + p.skinT * p.skinMass, 0) };
+  };
+  const a = run(900), b = run(300);
+  assert.ok(a.st.parts[1].coreT > b.st.parts[1].coreT + 0.01, 'the neighbour of a hot part warms more than the neighbour of a cool one: ' + a.st.parts[1].coreT + ' vs ' + b.st.parts[1].coreT);
+  assert.ok(a.e1 <= a.e0 + 1e-6, 'radiation only takes heat away');
+  assert.ok(a.st.parts[0].coreT < 900);
+});

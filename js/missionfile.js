@@ -88,8 +88,8 @@
     ActionVesselActionGroup: 'Fire an action group', ActionSetCamera: 'Move the camera', ActionPartRepair: 'Repair a part', ActionPartFailure: 'Fail a part', ActionCreateKerbal: 'Spawn a kerbal' };
 
   function parseNode(n) {
-    const tests = [], actions = [];
-    for (const g of kids(kid(n, 'TESTGROUPS') || { children: [] }, 'TESTGROUP')) for (const t of kids(g, 'TESTMODULE')) tests.push({ module: val(t, 'name'), text: describeTest(t) });
+    const tests = [], actions = [], groups = [];
+    for (const g of kids(kid(n, 'TESTGROUPS') || { children: [] }, 'TESTGROUP')) { const grp = []; for (const t of kids(g, 'TESTMODULE')) { const tt = { module: val(t, 'name'), text: describeTest(t) }; tests.push(tt); grp.push(tt); } groups.push(grp); }
     let score = 0, multiplier = null, vessel = null;
     for (const a of kids(kid(n, 'ACTIONS') || { children: [] }, 'ACTIONMODULE')) {
       const nm = val(a, 'name');
@@ -110,7 +110,7 @@
     }
     return { id: val(n, 'id'), title: text(n, 'title'), description: text(n, 'description'), category: val(n, 'category'), source: val(n, 'basicNodeSource'), start: bool(val(n, 'isStartNode')), end: bool(val(n, 'isEndNode')),
       objective: bool(val(n, 'isObjective')), logic: bool(val(n, 'isLogicNode')), next: (kid(n, 'TONODEIDS') || { vals: [] }).vals.filter((x) => x[0] === 'nodeID').map((x) => x[1]),
-      outcome: val(n, 'missionEndOptions'), tests: tests, actions: actions, score: score, multiplier: multiplier, vessel: vessel };
+      outcome: val(n, 'missionEndOptions'), event: bool(val(n, 'isEvent')), groups: groups, docked: (kid(n, 'DOCKEDNODEIDS') || { vals: [] }).vals.filter((x) => x[0] === 'nodeID').map((x) => x[1]), tests: tests, actions: actions, score: score, multiplier: multiplier, vessel: vessel };
   }
 
   /** Read the text of a persistent.mission. Returns null if it is not a mission. */
@@ -130,7 +130,7 @@
     const roster = sit && kid(sit, 'ROSTER') ? kids(kid(sit, 'ROSTER'), 'KERBAL').map((k) => ({ name: val(k, 'name'), trait: val(k, 'trait') })) : [];
     const vessels = order.filter((n) => n.vessel).map((n) => n.vessel);
     const score = list.reduce((s, n) => s + n.score, 0);
-    return { id: val(m, 'id'), name: val(m, 'idName'), title: text(m, 'title') || val(m, 'idName'), briefing: text(m, 'briefing'), author: val(m, 'author'), difficulty: val(m, 'difficulty'), order: num(val(m, 'order')),
+    return { byId: byId, id: val(m, 'id'), name: val(m, 'idName'), title: text(m, 'title') || val(m, 'idName'), briefing: text(m, 'briefing'), author: val(m, 'author'), difficulty: val(m, 'difficulty'), order: num(val(m, 'order')),
       start: sit ? { type: val(sit, 'startType'), ut: num(val(sit, 'startUT')) || 0, instructor: val(sit, 'instructorName') } : null, roster: roster, nodes: order, vessels: vessels, score: score,
       objectives: order.filter((n) => n.objective || n.tests.some((t) => t.module !== 'TestTimeSinceNode' && t.module !== 'TestEmptyTrue') && n.category !== 'Utility'),
       counts: order.reduce((c, n) => { c[n.category] = (c[n.category] || 0) + 1; return c; }, {}) };
@@ -152,5 +152,74 @@
     return out;
   }
 
-  return { parse: parse, describeTest: describeTest, checkCraft: checkCraft, restriction: restriction };
+  // ---- walking through a mission ------------------------------------------------------------------------------------------------
+  // The game's runtime (Expansions.Missions.Mission.UpdateMission, MENode.RunTests, TestGroup.Test; docs/RESEARCH.md section 12): a mission has ONE active node. Each update the
+  // connected nodes (TONODEIDS) are tried in order: a node passes when any one of its test groups passes (OR), a group when all its tests pass (AND), and an empty group passes
+  // at once; a node with no test group at all never passes. The first that passes becomes the active node (its actions run: score, dialogs, spawning a vessel). The nodes docked
+  // on the new active node (DOCKEDNODEIDS) are then looked at: one with tests that pass takes over as the active node, one without tests is simply activated. An end node ends the
+  // mission: success when its end option is Success. The tests themselves need the flight, so here YOU say which are met: the set `met` holds keys "<nodeId>|<group>|<test>".
+  const key = (id, g, t) => id + '|' + g + '|' + t;
+  function passes(node, met) {
+    if (!node.groups.length) return false;
+    return node.groups.some((g, gi) => g.every((t, ti) => met.has(key(node.id, gi, ti))));
+  }
+  function activate(m, state, id, why) {
+    const n = m.byId[id];
+    state.active = id;
+    state.visited.push(id);
+    let note = '';
+    for (const a of n.actions) { if (a.module === 'ActionMissionScore') continue; if (a.message) note += (note ? ' ' : '') + a.message.replace(/<br\s*\/?>/gi, ' '); else if (a.module !== 'ActionModifierScore') note += (note ? '; ' : '') + a.text; }
+    state.score += n.score || 0;
+    state.log.push({ id: id, title: n.title || '(untitled)', score: n.score || 0, note: note, why: why });
+    if (n.end) state.done = { success: /^success$/i.test(n.outcome || ''), node: id };
+  }
+  // nodes docked on the active node: one with no tests is activated along with it; one with tests takes over as the active node when they pass (the game checks them
+  // after a switch; here they are looked at on every update, which is how a "crash ends the mission" watcher has to work. My reading, not verified against a run in the game).
+  function dock(m, st, met) {
+    let moved = false;
+    for (let k = 0; k < 20 && !st.done; k++) {
+      const cur = m.byId[st.active];
+      let hop = false;
+      for (const id of cur.docked || []) {
+        const n = m.byId[id];
+        if (!n) continue;
+        if (n.groups.some((g) => g.length)) { if (passes(n, met)) { activate(m, st, id, 'a docked node whose tests are met'); moved = hop = true; break; } }
+        else if (!st.log.some((l) => l.id === id)) st.log.push({ id: id, title: n.title || '(untitled)', score: n.score || 0, note: n.actions.map((x) => x.message || x.text).join('; '), why: 'docked, activated with the node' });
+      }
+      if (!hop) break;
+    }
+    return moved;
+  }
+  /** Begin a walk through a parsed mission: the start node is active. */
+  function start(m) {
+    const st = { active: null, visited: [], log: [], score: 0, done: null };
+    const s = m.nodes.find((n) => n.start) || m.nodes[0];
+    if (!s) return st;
+    activate(m, st, s.id, 'start');
+    dock(m, st, new Set());
+    return st;
+  }
+  /** One update with the tests the player has ticked (met): the first connected node that passes becomes active; docked nodes are looked at after. Returns true if the active node changed. */
+  function advance(m, st, met) {
+    if (st.done || !st.active) return false;
+    const a = m.byId[st.active];
+    let moved = false;
+    for (const id of a.next || []) {
+      const n = m.byId[id];
+      if (n && passes(n, met)) { activate(m, st, id, 'its tests are met'); moved = true; break; }
+    }
+    if (!st.done && dock(m, st, met)) moved = true;
+    return moved;
+  }
+  /** Advance until nothing changes (nodes with empty test groups pass at once, as in the game's next updates); at most 200 moves. */
+  function settle(m, st, met) { let k = 0; while (k++ < 200 && advance(m, st, met)); return st; }
+  /** What stands in the way: the connected nodes of the active node, each with its test groups and which tests are ticked. */
+  function pending(m, st, met) {
+    if (!st.active || st.done) return [];
+    const a = m.byId[st.active];
+    const view = (id, docked) => { const n = m.byId[id]; return n ? { id: id, title: n.title || '(untitled)', docked: docked, groups: n.groups.map((g, gi) => g.map((t, ti) => ({ key: key(id, gi, ti), text: t.text, met: met.has(key(id, gi, ti)) }))), passes: passes(n, met), end: n.end } : null; };
+    return (a.next || []).map((id) => view(id, false)).concat((a.docked || []).filter((id) => { const n = m.byId[id]; return n && n.groups.some((g) => g.length); }).map((id) => view(id, true))).filter(Boolean);
+  }
+
+  return { parse: parse, describeTest: describeTest, checkCraft: checkCraft, restriction: restriction, start: start, advance: advance, settle: settle, pending: pending, passes: passes, key: key };
 });

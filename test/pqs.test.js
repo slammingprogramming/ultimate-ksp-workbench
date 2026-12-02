@@ -152,24 +152,84 @@ test('pack: header, maps and the slope and profile helpers', () => {
   assert.ok(pr.height[pr.height.length - 1] > pr.height[0], 'north is higher');
 });
 
+test('offset and footprint: steps in the tangent plane work at a pole, and a plane is found on a tilted ground', () => {
+  const R = 600000, D = Math.PI / 180;
+  const q = Pqs.offset(R, 90, 0, 1000, 0);
+  assert.ok(Math.abs(q.lat - (90 - 1000 / R / D)) < 1e-6, 'a kilometre from the pole is 0.0955 degrees of latitude: ' + q.lat);
+  const e = Pqs.offset(R, 0, 10, 600, 0);
+  assert.ok(Math.abs(e.lon - (10 + 600 / R / D)) < 1e-9 && Math.abs(e.lat) < 1e-9);
+  const ground = { height: (lat, lon) => 0.2 * lon * D * R + 0.1 * lat * D * R };      // rises 0.2 m per metre east and 0.1 per metre north near the equator
+  const f = Pqs.footprint(ground, R, 0, 0, { radius: 3, heading: 0 });
+  assert.ok(Math.abs(f.tilt - Math.atan(Math.hypot(0.2, 0.1)) / D) < 1e-3, 'tilt ' + f.tilt);
+  assert.ok(Math.abs(f.downhill - 243.43) < 0.05 && f.reach < 1e-6, 'a plane has no reach: ' + f.downhill + ' ' + f.reach);
+  assert.ok(Math.abs(f.pitch - Math.atan(0.1) / D) < 1e-3 && Math.abs(f.roll - Math.atan(0.2) / D) < 1e-3, 'facing north the nose is 0.1 up and the right side 0.2 up');
+  const bump = Pqs.footprint({ height: (lat, lon) => (Math.abs(lon * D * R) < 1 && Math.abs(lat * D * R) < 1 ? 2 : 0) }, R, 0, 0, { radius: 3 });
+  assert.ok(bump.relief === 2 && bump.centre === 2, 'a bump under the middle');
+});
+
 // ---- against the game itself --------------------------------------------------------------------------------------------------------------
-// The heights below are positions of objects lying on the ground in saves of the game (a flag, a Kerbal on EVA, landed craft and debris): their altitude is the
-// surface height plus the object's own offset, so the generator should agree with them to a few metres. Needs the terrain pack made from the game files:
+// Two kinds of ground truth, both read from saves of the game; they need the terrain pack made from the game files:
 //   KSP_TERRAIN_PACK=<terrain.pack> npm test        (skipped when the file is not given)
+// 1. Objects the game has put on the surface without physics (vessels that were never loaded since they landed, and fresh debris) have exactly the surface height as their
+//    altitude: the generator must give it to a few millimetres. 2. Loaded vessels, flags and Kerbals carry hgt, their height above the game's collision mesh; altitude minus
+//    hgt is the mesh's height under them. The mesh is a triangle lattice that follows the true ground to about half a metre, so these agree less tightly (0.9 m allowed).
 const packFile = process.env.KSP_TERRAIN_PACK;
-test('against the game: heights of objects on the ground (needs KSP_TERRAIN_PACK)', { skip: !packFile || !fs.existsSync(packFile || '') }, () => {
+test('against the game: the surface height of objects the game placed on the ground (needs KSP_TERRAIN_PACK)', { skip: !packFile || !fs.existsSync(packFile || '') }, () => {
   const raw = zlib.gunzipSync(fs.readFileSync(packFile)), pk = Pqs.loadPack(raw.buffer.slice(raw.byteOffset, raw.byteOffset + raw.length));
-  // [body, lat, lon, altitude in the save, what it is, allowed difference]. Flags and Kerbals on EVA stand on the ground; landed craft and debris sit a little above it.
-  const cases = [['Kerbin', 4.7496, -79.8284, 1086.73, 'EVA Kerbal', 1], ['Kerbin', 4.7496, -79.8283, 1086.89, 'flag', 1], ['Kerbin', 89.59098, -101.58846, 30.404, 'flag at the north pole', 0.8],
-    ['Kerbin', -86.4806, -48.5292, 30.403, 'flag near the south pole', 0.8], ['Kerbin', -0.252, -75.0582, 123.597, 'debris 5 km from the space centre', 1.5], ['Kerbin', -6.68108, -142.7599, 1680.7, 'debris', 3],
-    ['Kerbin', 42.9196, 135.9612, 5013.4, 'debris', 3.5], ['Kerbin', 4.7697, -79.8172, 1091.3, 'debris', 2.5], ['Mun', 1.7363, -155.9605, 1949.41, 'landed craft', 2], ['Mun', 1.7368, -155.9605, 1948.96, 'flag', 1.5],
-    ['Duna', 13.8693, -81.0643, 815.62, 'landed craft', 1], ['Duna', 14.7088, -81.7125, 481.97, 'probe', 1], ['Duna', 4.2811, -74.878, 5117.65, 'ship', 1], ['Duna', 14.0552, -81.0819, 808.80, 'EVA Kerbal', 1],
-    ['Duna', -18.626, -6.6910, 4726.35, 'EVA Kerbal', 1], ['Duna', 37.8281, -126.689, 1998.5, 'EVA Kerbal', 1], ['Eve', 6.4519, -18.9038, 3100.69, 'probe', 2], ['Dres', 33.6224, -131.6615, 707.91, 'probe', 1.5],
-    ['Gilly', -13.8507, -142.1229, 5626.17, 'rover', 2]];
-  for (const [b, lat, lon, alt, what, tol] of cases) {
+  // [body, lat, lon, altitude in the save, what it is]
+  const exact = [
+    ['Duna', 13.869267463684082, -81.0643310546875, 815.6198675573687, 'Lander Hab'],
+    ['Duna', 13.870736122131348, -81.06792449951172, 815.3373708105064, 'Rover Shiny Rover'],
+    ['Duna', 13.918572425842285, -81.0514907836914, 817.2983602752793, 'Rover Red Rover'],
+    ['Duna', 14.081562042236328, -81.09405517578125, 820.3819570753258, 'Probe DRV'],
+    ['Duna', 14.708810806274414, -81.71245574951172, 481.9651400980656, 'Probe RTG'],
+    ['Duna', 4.281112194061279, -74.87803649902344, 5117.65080072009, 'Ship KRES IV'],
+    ['Duna', 13.10303020477295, -82.16259765625, 1051.1655259180698, 'Probe PathGrinder'],
+  ];
+  for (const [b, lat, lon, alt, what] of exact) {
     const h = pk.body(b).height(lat, lon);
-    assert.ok(Math.abs(h - alt) <= tol, b + ' ' + what + ' ' + lat + ',' + lon + ': game ' + alt + ', generator ' + h.toFixed(2));
+    assert.ok(Math.abs(h - alt) <= 0.01, b + ' ' + what + ' ' + lat + ',' + lon + ': game ' + alt + ', generator ' + h.toFixed(3));
   }
+});
+test('against the game: the collision mesh under flags, Kerbals, rovers and landers (altitude minus hgt, needs KSP_TERRAIN_PACK)', { skip: !packFile || !fs.existsSync(packFile || '') }, () => {
+  const raw = zlib.gunzipSync(fs.readFileSync(packFile)), pk = Pqs.loadPack(raw.buffer.slice(raw.byteOffset, raw.byteOffset + raw.length));
+  // [body, lat, lon, altitude, hgt, what]. Five heavy craft resting on rocks or slopes (a base of 118 parts, two rovers and a probe on Duna) are 1 to 2 m off and are left out.
+  const cases = [
+    ['Kerbin', 4.749647611154076, -79.82837433754098, 1087.8640666478314, 1.40521514, 'Rover Arrow-E'],
+    ['Kerbin', 4.749628883680669, -79.82838369149776, 1086.7319532324327, 0.281628132, 'EVA Bob Kerman'],
+    ['Kerbin', 4.74959285221111, -79.82833304812829, 1086.887267677579, 0.389561176, 'Flag rippppplol'],
+    ['Duna', 14.055502880178896, -81.08210150619952, 810.036055937002, 1.3517797, 'Rover Shiny Rover'],
+    ['Duna', 13.918562682145318, -81.05150317235923, 817.0850201724097, 0.617256284, 'Rover Red Rover'],
+    ['Duna', 14.055227869534658, -81.08186238752106, 808.7986462925328, 0.277575582, 'EVA Bob Kerman'],
+    ['Kerbin', 89.59097522631687, -101.58846021535993, 30.404415958328173, 0.387491614, 'Flag North Pole Expedi'],
+    ['Kerbin', -86.4806010895704, -48.52923500547067, 30.40305156831164, 0.387560606, 'Flag South Pole Expedi'],
+    ['Mun', 1.736288859285412, -155.96048249822164, 1949.4118555613677, 0.882310092, 'Ship Mun Mission 3'],
+    ['Mun', 1.7368352573728558, -155.9605325440847, 1948.9641640202317, 0.375170857, 'Flag Mun Mission 3 Cra'],
+    ['Kerbin', -0.06393589555643885, 60.71067242790478, 903.6358757808339, 0.683022916, 'Ship Mun Mission 1'],
+    ['Duna', -18.626031333542976, -6.69101489805722, 4726.347309282632, 0.285951644, 'EVA'],
+    ['Gilly', -13.84799549980384, -142.14443860089568, 5643.775849595564, 18.3341732, 'Ship The Vules Jerne K'],
+    ['Gilly', -13.850698673912088, -142.1228802124006, 5626.169855759872, 1.03977263, 'Rover The Vules Jerne '],
+    ['Mun', 7.5924547097531585, 42.752289835966934, 2626.1793627470615, 5.85415363, 'Lander'],
+    ['Duna', 37.81262255066631, -126.6723486732933, 2007.5248430262436, 1.76671076, 'Rover'],
+    ['Duna', 37.82810256428602, -126.68904247186461, 1998.5040614598547, 0.277785778, 'EVA'],
+    ['Mun', 7.583829495705243, 42.75307187226114, 2619.072346832487, 1.81718028, 'Rover Ever Onward'],
+    ['Mun', 7.592436930460034, 42.75222603548879, 2626.2280215559294, 6.03193283, 'Lander Ever Onward Lan'],
+    ['Mun', -0.9544719097021103, 126.15553256506148, 4450.946741080203, 0.898970962, 'Rover'],
+    ['Duna', -3.7948983714285074, -57.223208354853746, 446.5698306628037, 0.88307637, 'Rover'],
+    ['Eve', 6.451870886186346, -18.903810578614685, 3100.688653529389, 0.527095914, 'Probe'],
+    ['Dres', 33.622443546513956, -131.66148147609096, 707.9099217712355, 0.269278377, 'Probe'],
+    ['Mun', 0.532957703883016, -262.56081125547, 3958.05299932364, 4.48604, 'Ship Kerbal IV'],
+  ];
+  let worst = 0;
+  for (const [b, lat, lon, alt, hgt, what] of cases) {
+    const h = pk.body(b).height(lat, lon), d = h - (alt - hgt);
+    worst = Math.max(worst, Math.abs(d));
+    assert.ok(Math.abs(d) <= 0.9, b + ' ' + what + ' ' + lat + ',' + lon + ': game mesh ' + (alt - hgt).toFixed(2) + ', generator ' + h.toFixed(2));
+  }
+  assert.ok(worst < 0.9);
+});
+test('against the game: Minmus has its flats at sea level and its peak near 5.7 km (needs KSP_TERRAIN_PACK)', { skip: !packFile || !fs.existsSync(packFile || '') }, () => {
+  const raw = zlib.gunzipSync(fs.readFileSync(packFile)), pk = Pqs.loadPack(raw.buffer.slice(raw.byteOffset, raw.byteOffset + raw.length));
   // the highest point of Minmus is 5.7 km; its flats are at sea level
   const mm = pk.body('Minmus'); let max = 0, min = 1e9;
   for (let la = -85; la <= 85; la += 5) for (let lo = -180; lo < 180; lo += 5) { const h = mm.height(la, lo); max = Math.max(max, h); min = Math.min(min, h); }

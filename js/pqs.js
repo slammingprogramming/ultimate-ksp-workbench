@@ -476,11 +476,56 @@
     };
   }
   const D2R = Math.PI / 180;
+  /** The point that lies `east` and `north` metres from (lat, lon) on a body of radius R: the offset is taken in the tangent plane and carried onto the sphere,
+   *  so it also works at a pole, where a step in longitude means nothing. Returns { lat, lon } in degrees. */
+  function offset(R, lat, lon, east, north) {
+    const la = lat * D2R, lo = lon * D2R, sl = Math.sin(la), cl = Math.cos(la), so = Math.sin(lo), co = Math.cos(lo);
+    const up = [cl * co, cl * so, sl], e = [-so, co, 0], n = [-sl * co, -sl * so, cl];
+    const x = east / R, y = north / R, r = Math.hypot(x, y);
+    if (r < 1e-15) return { lat: lat, lon: lon };
+    const c = Math.cos(r), sn = Math.sin(r) / r;
+    const v = [0, 1, 2].map((k) => c * up[k] + sn * (x * e[k] + y * n[k]));
+    return { lat: Math.asin(Math.max(-1, Math.min(1, v[2]))) / D2R, lon: Math.atan2(v[1], v[0]) / D2R };
+  }
   /** The slope of the ground at a point over `baseline` metres (central differences east-west and north-south), in degrees. R is the body's radius. */
   function slopeAt(fn, R, lat, lon, baseline) {
-    const d = (baseline || 10) / 2, dLat = d / R / D2R, dLon = d / (R * Math.max(1e-6, Math.cos(lat * D2R))) / D2R;
-    const dx = (fn.height(lat, lon + dLon) - fn.height(lat, lon - dLon)) / (2 * d), dy = (fn.height(lat + dLat, lon) - fn.height(lat - dLat, lon)) / (2 * d);
+    const d = (baseline || 10) / 2;
+    const e1 = offset(R, lat, lon, d, 0), e0 = offset(R, lat, lon, -d, 0), n1 = offset(R, lat, lon, 0, d), n0 = offset(R, lat, lon, 0, -d);
+    const dx = (fn.height(e1.lat, e1.lon) - fn.height(e0.lat, e0.lon)) / (2 * d), dy = (fn.height(n1.lat, n1.lon) - fn.height(n0.lat, n0.lon)) / (2 * d);
     return Math.atan(Math.hypot(dx, dy)) / D2R;
+  }
+  /**
+   * What a vessel standing at a point sees under it: the ground is sampled on a ring (and the centre) of its footprint and a plane is fitted through the points.
+   * opts: radius (m, the footprint's radius: the legs' or the wheels' reach from the middle; 3), points (on the ring; 12), heading (deg: the side the vessel faces; gives the pitch and
+   * roll of the plane against it), R (the body's radius, needed). Returns { tilt (deg, of the fitted plane), downhill (compass bearing the ground falls towards, deg),
+   * relief (m, highest to lowest sample), reach (m, how far the highest leg must be longer than the lowest on a vessel that sits level: the spread of the heights above the fitted plane),
+   * rms (m), centre (m, the height in the middle), pitch, roll (deg, when a heading is given) }.
+   * It models a rigid body on a few points; the game's collider is a mesh, which sits within about half a metre of the true height (docs/terrain.md).
+   */
+  function footprint(fn, R, lat, lon, opts) {
+    opts = opts || {};
+    const r = opts.radius === undefined ? 3 : opts.radius, n = opts.points || 12, pts = [[0, 0, fn.height(lat, lon)]];
+    for (let k = 0; k < n; k++) { const t = (k / n) * 2 * Math.PI, e = r * Math.sin(t), no = r * Math.cos(t), q = offset(R, lat, lon, e, no); pts.push([e, no, fn.height(q.lat, q.lon)]); }
+    // least squares plane z = a e + b n + c over the points (normal equations of a 3-parameter fit)
+    let se = 0, sn = 0, sz = 0, see = 0, snn = 0, sen = 0, sez = 0, snz = 0;
+    for (const p of pts) { se += p[0]; sn += p[1]; sz += p[2]; see += p[0] * p[0]; snn += p[1] * p[1]; sen += p[0] * p[1]; sez += p[0] * p[2]; snz += p[1] * p[2]; }
+    const m = pts.length, M = [[see, sen, se, sez], [sen, snn, sn, snz], [se, sn, m, sz]];
+    for (let i = 0; i < 3; i++) {                                   // Gaussian elimination
+      let p = i; for (let j = i + 1; j < 3; j++) if (Math.abs(M[j][i]) > Math.abs(M[p][i])) p = j;
+      [M[i], M[p]] = [M[p], M[i]];
+      if (Math.abs(M[i][i]) < 1e-12) return { tilt: 0, downhill: 0, relief: 0, reach: 0, rms: 0, centre: pts[0][2] };
+      for (let j = i + 1; j < 3; j++) { const f = M[j][i] / M[i][i]; for (let c = i; c < 4; c++) M[j][c] -= f * M[i][c]; }
+    }
+    const c = M[2][3] / M[2][2], b = (M[1][3] - M[1][2] * c) / M[1][1], a = (M[0][3] - M[0][1] * b - M[0][2] * c) / M[0][0];
+    let lo = Infinity, hi = -Infinity, rlo = Infinity, rhi = -Infinity, ss = 0;
+    for (const p of pts) { const res = p[2] - (a * p[0] + b * p[1] + c); lo = Math.min(lo, p[2]); hi = Math.max(hi, p[2]); rlo = Math.min(rlo, res); rhi = Math.max(rhi, res); ss += res * res; }
+    const out = { tilt: Math.atan(Math.hypot(a, b)) / D2R, downhill: ((Math.atan2(-a, -b) / D2R) + 360) % 360, relief: hi - lo, reach: rhi - rlo, rms: Math.sqrt(ss / m), centre: pts[0][2] };
+    if (opts.heading !== undefined) {
+      const h = opts.heading * D2R, fe = Math.sin(h), fnn = Math.cos(h);                 // the facing direction in east, north
+      out.pitch = Math.atan(a * fe + b * fnn) / D2R;                                       // positive: the nose points uphill
+      out.roll = Math.atan(a * fnn - b * fe) / D2R;                                        // positive: the right side is uphill (right = facing rotated clockwise)
+    }
+    return out;
   }
   /** Height profile along the great circle from A to B, a sample every `step` metres: { dist[], height[], lat[], lon[], slope[] (between neighbouring samples, deg; slope[i] is between sample i and i + 1), maxSlope, length }. */
   function profile(fn, R, a, b, step) {
@@ -498,5 +543,5 @@
     return out;
   }
 
-  return { loadPack: loadPack, slopeAt: slopeAt, profile: profile, unityRandom: unityRandom, simplex: simplex, simplexP: simplexP, simplexPerm: simplexPerm, sampleHA: sampleHA, coherent: coherent, perlin: perlin, billow: billow, ridged: ridged, voronoi: voronoi, curve: curve, sampleMap: sampleMap, body: body };
+  return { loadPack: loadPack, slopeAt: slopeAt, offset: offset, footprint: footprint, profile: profile, unityRandom: unityRandom, simplex: simplex, simplexP: simplexP, simplexPerm: simplexPerm, sampleHA: sampleHA, coherent: coherent, perlin: perlin, billow: billow, ridged: ridged, voronoi: voronoi, curve: curve, sampleMap: sampleMap, body: body };
 });

@@ -122,6 +122,7 @@
         veh && veh.ok ? h('div', { class: 'scroll' }, h('table', {}, h('tbody', {}, [
           ['Craft', f1(veh.mass) + ' t, ' + veh.wheels + ' wheels (' + veh.driven + ' with a motor), gravity ' + f1(veh.g) + ' m/s² on ' + s.body],
           ['Top speed on the flat', f1(veh.top) + ' m/s (the motors\' torque falls to nothing near it)'],
+          ['Weight on the driven wheels', Math.round(veh.driveShare * 100) + '% (' + (veh.loadsStatic ? 'from the wheel positions and the centre of mass' : 'shared evenly: too few wheels to work it out') + ')'],
           ['Steepest climb at a crawl', f0(veh.maxSlope) + '°' + (veh.maxSlope >= 60 ? ' or more: friction and the cliffs decide, not the motors' : '') + ', so the route plans for ' + slopeLimit + '°'],
           ['Speed on 10° / 20° / 30° ground', f1(veh.speed(10)) + ' / ' + f1(veh.speed(20)) + ' / ' + f1(veh.speed(30)) + ' m/s'],
           ['Charge while driving flat out', f1(veh.ec(0)) + ' per second; on 20°: ' + f1(veh.ec(20)) + ' per second'],
@@ -140,13 +141,13 @@
 
       const parts = [
         h('div', { class: 'card' }, h('h3', {}, 'Rover routes'),
-          h('p', { class: 'hint' }, 'Plans a corridor over the game\'s own height map, cell by cell (a cell is about ' + f0(body.cellKm[0]) + ' km across at the equator on ' + s.body + '). It cannot see craters, boulders or gullies smaller than a cell: use the route to choose where to go, and your eyes for the last stretch.'),
+          h('p', { class: 'hint' }, 'Plans a corridor cell by cell (a cell is about ' + f0(body.cellKm[0]) + ' km across at the equator on ' + s.body + ')' + (body.exactSlope ? ', from the share of each cell that is steeper than your limit on the game’s exact ground (slopes over ' + body.noiseBaseline + ' m). ' : ' over the game’s own height map. ') + 'It cannot follow single craters, boulders or gullies: use the route to choose where to go' + (window.KSPTerrain && window.KSPTerrain.body(s.body) ? ', then plan it again on the exact ground below' : ' (load the terrain pack to plan it on the exact ground)') + ', and your eyes for the last stretch.'),
           h('div', { class: 'row' },
             field('Body', select(names.map((n) => [n, n]), s.body, (v) => { s.body = v; changed(); }, 'Body')),
             veh && veh.ok ? null : field('Steepest slope the rover can take °', num(s.maxSlope, (v) => { s.maxSlope = Math.max(1, Math.min(60, v === null ? 20 : v)); changed(); }, { size: 4, label: 'max slope' })),
             veh && veh.ok ? null : field('Top speed m/s', num(s.speed, (v) => { s.speed = Math.max(0.5, v === null ? 8 : v); changed(); }, { size: 4, label: 'speed' })),
             veh && veh.ok ? null : field('Charge a second while driving', num(s.ec, (v) => { s.ec = Math.max(0, v || 0); changed(); }, { size: 4, label: 'charge per second' })),
-            body.n50 ? h('label', { class: 'check', title: 'The game adds hills, ridges and craters on top of its height map. Their slope over ' + body.noiseBaseline + ' m is computed from the game\'s noise settings for every cell and added to the regional slope.' },
+            body.n50 && !body.exactSlope ? h('label', { class: 'check', title: 'The game adds hills, ridges and craters on top of its height map. Their slope over ' + body.noiseBaseline + ' m is computed from the game\'s noise settings for every cell and added to the regional slope.' },
               h('input', { type: 'checkbox', checked: s.rough !== false, onchange: (e) => { s.rough = e.target.checked; changed(); } }), ' add the terrain noise inside each cell (slopes over ' + body.noiseBaseline + ' m)') : null,
             Land.OCEAN.indexOf(s.body) >= 0 ? h('label', { class: 'check' }, h('input', { type: 'checkbox', checked: s.water, onchange: (e) => { s.water = e.target.checked; changed(); } }), ' the rover can cross water') : null),
           vehBox,
@@ -211,13 +212,15 @@
         if (fn) {
           const R = body.radius, pbox = h('div', {});
           const lat = h('input', { type: 'number', step: 'any', size: 8, value: String(s.from.lat), 'aria-label': 'latitude to look up' }), lon = h('input', { type: 'number', step: 'any', size: 8, value: String(s.from.lon), 'aria-label': 'longitude to look up' });
+          const rad = h('input', { type: 'number', step: 'any', size: 5, value: String(s.footprint || 3), 'aria-label': 'radius of the vessel in metres' });
           const look = () => {
-            const la = parseFloat(lat.value), lo = parseFloat(lon.value);
+            const la = parseFloat(lat.value), lo = parseFloat(lon.value), r = Math.max(0.5, parseFloat(rad.value) || 3);
+            s.footprint = r;
             if (!isFinite(la) || !isFinite(lo)) { pbox.replaceChildren(h('p', { class: 'status bad', text: 'Type a latitude and a longitude.' })); return; }
-            pbox.replaceChildren(h('p', { text: 'Height ' + f1(fn.height(la, lo)) + ' m above the sea-level radius; slope over 10 m ' + f1(Pqs.slopeAt(fn, R, la, lo, 10)) + '°, over 100 m ' + f1(Pqs.slopeAt(fn, R, la, lo, 100)) + '°.' }));
+            pbox.replaceChildren(h('p', { text: 'Height ' + f1(fn.height(la, lo)) + ' m above the sea-level radius; slope over 10 m ' + f1(Pqs.slopeAt(fn, R, la, lo, 10)) + '°, over 100 m ' + f1(Pqs.slopeAt(fn, R, la, lo, 100)) + '°.' }), (function () { const fp = Pqs.footprint(fn, R, la, lo, { radius: r }); return h('p', { text: 'A vessel with a footprint of ' + f1(2 * r) + ' m (wheels or legs ' + f1(r) + ' m from the middle) stands tilted ' + f1(fp.tilt) + '° towards ' + Math.round(fp.downhill) + '° (the direction the ground falls); the highest and lowest point under it differ by ' + f1(fp.relief) + ' m, of which ' + f1(fp.reach) + ' m is bumps a level vessel has to reach over.' }); })());
           };
           parts.push(h('div', { class: 'card' }, h('h3', {}, 'Ground at a point (exact)'),
-            h('div', { class: 'row' }, field('Latitude °', lat), field('Longitude °', lon), h('button', { class: 'btn', type: 'button', onclick: look }, 'Look up')), pbox));
+            h('div', { class: 'row' }, field('Latitude °', lat), field('Longitude °', lon), field('Vessel radius m', rad), h('button', { class: 'btn', type: 'button', onclick: look }, 'Look up')), pbox));
           if (main && main.ok) {
             const rbox = h('div', {});
             const check = h('button', { class: 'btn', type: 'button' }, 'Check this route on the exact ground');

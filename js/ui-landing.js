@@ -39,7 +39,7 @@
   function build(root) {
     const out = h('div', {});
     root.append(out);
-    let found = null, key = '';
+    let found = null, key = '', running = null;
     const cv = h('canvas', { width: 720, height: 360, class: 'map-canvas', role: 'img', 'aria-label': 'Map of the body: biomes, candidate sites' });
     const info = h('div', { class: 'card' });
 
@@ -48,7 +48,7 @@
       const body = Land.body(s.body);
       const bodyDef = Data.bodies.find((b) => b.id === s.body);
       const opts = optionsOf(s);
-      const k = JSON.stringify([s.body, opts]);
+      const k = JSON.stringify([s.body, opts, s.baseline]);
       if (k !== key) { found = null; key = k; }
       const biomeList = Land.biomeTable(s.body);
 
@@ -69,11 +69,27 @@
         ? h('span', { text: 'Reference point ' + lonlat(s.near) + ' ' }, h('button', { class: 'btn small', type: 'button', onclick: () => { s.near = null; changed(); } }, 'Clear'))
         : h('span', { class: 'hint', text: 'None. Click the map and press "Use as reference point", or ' }, s.body === 'Kerbin' ? h('button', { class: 'btn small', type: 'button', onclick: () => { s.near = { lat: -0.0972, lon: -74.5577 }; changed(); } }, 'use the Space Center') : null);
 
-      const run = h('button', { class: 'btn primary', type: 'button', onclick: () => { found = Land.find(s.body, opts); draw(); renderResults(); } }, 'Find sites');
+      const run = h('button', { class: 'btn primary', type: 'button', onclick: () => { running = null; found = Land.find(s.body, opts); draw(); renderResults(); } }, 'Find sites');
+      const TRx = window.KSPTerrain, Pqx = window.KSPPqs, fnX = TRx && Pqx ? TRx.body(s.body) : null, bodyX = App.world.index.get(s.body);
+      const status = h('span', { class: 'hint', role: 'status' });
+      // the same search on the exact ground, a slice of work at a time so the page stays alive
+      const runExact = fnX && bodyX ? h('button', { class: 'btn', type: 'button', onclick: () => {
+        const it = Land.findExactGen(s.body, Object.assign({}, opts, { baseline: s.baseline }), fnX, bodyX.radius, Pqx), token = running = {};
+        const stepIt = () => {
+          if (running !== token) return;
+          const t0 = Date.now();
+          let r;
+          while (Date.now() - t0 < 30) { r = it.next(); if (r.done) break; }
+          if (r.done) { running = null; found = r.value; status.textContent = ''; draw(); renderResults(); return; }
+          status.textContent = ' Exact ground, step ' + r.value.stage + ' of 2: ' + Math.round(100 * r.value.done / Math.max(1, r.value.total)) + '%';
+          setTimeout(stepIt, 0);
+        };
+        stepIt();
+      } }, 'Find on the exact ground') : null;
 
       const controls = h('div', { class: 'card' },
         h('h3', { text: 'Landing sites' }),
-        h('p', { class: 'hint', text: 'Pick what the lander and the base can take. The finder reads the game’s own height map for ' + s.body + (body.hasHeight ? '' : ' (this body has none: its ground is made by noise only, so there are biomes but no slope data)') + ' and keeps the places where enough of the ground is gentle enough. A "region" here is one grid cell of about ' + fmt(body.cellKm[0], 1) + ' km.' }),
+        h('p', { class: 'hint', text: 'Pick what the lander and the base can take. The finder reads the slopes of the game’s own ground for ' + s.body + (body.hasSlope ? (body.exactSlope ? ' (computed from its terrain generator, over ' + body.noiseBaseline + ' m)' : '') : ' (this body has no slope data: its ground is made by noise only, so there are biomes but no slopes)') + ' and keeps the places where enough of the ground is gentle enough. A "region" here is one grid cell of about ' + fmt(body.cellKm[0], 1) + ' km.' }),
         h('div', { class: 'row' },
           field('Body', bodySel),
           field('Land at up to', num(s.landTilt, (v) => { s.landTilt = Math.max(0, v === null ? 10 : v); changed(); }, { min: 0, max: 60, step: 1, label: 'Landing tilt' }), '° of tilt'),
@@ -90,14 +106,14 @@
           s.near ? field('within', num(s.nearKm, (v) => { s.nearKm = v === null ? 500 : Math.max(10, v); changed(); }, { min: 10, step: 50, label: 'Distance from the reference point' }), 'km') : null,
           field('Count biomes within', num(s.varietyKm, (v) => { s.varietyKm = v === null ? 100 : Math.max(10, v); changed(); }, { min: 10, step: 10, label: 'Biome reach' }), 'km (for hopping)'),
           field('Rank', rankSel)),
-        h('div', { class: 'row' }, run, h('span', { class: 'hint', text: ' Results are regions to inspect, not a guarantee: see the notes below.' })));
+        h('div', { class: 'row' }, run, runExact, runExact ? field('Slope measured over', num(s.baseline, (v) => { s.baseline = v === null ? 10 : Math.max(1, Math.min(200, v)); changed(); }, { min: 1, max: 200, step: 1, label: 'Footprint for the exact slope' }), 'm (about the width of the vessel)') : null, status, h('span', { class: 'hint', text: runExact ? ' The exact search samples every region of the body on the game’s own ground (some seconds); the plain search reads the 128 x 64 map.' : ' Results are regions to inspect, not a guarantee: see the notes below. Load the terrain pack (below) to search on the exact ground.' })));
 
       const results = h('div', { class: 'card', id: 'landing-results' });
       function renderResults() {
         if (!found) { results.replaceChildren(h('p', { class: 'hint', text: 'Press "Find sites" to search.' })); return; }
         if (found.error) { results.replaceChildren(h('p', { class: 'bad', text: found.error })); return; }
         const rows = found.rows;
-        const head = h('p', { class: 'hint', text: found.matches + ' regions match; the ' + rows.length + ' best, at least ' + fmt(Math.max(body.cellKm[0], body.cellKm[1]) * 2, 0) + ' km apart:' });
+        const head = h('p', { class: 'hint', text: (found.exact ? 'On the exact ground (slope over ' + found.baseline + ' m, ' + found.sampled + ' regions sampled): ' : '') + found.matches + ' regions match; the ' + rows.length + ' best, at least ' + fmt(Math.max(body.cellKm[0], body.cellKm[1]) * 2, 0) + ' km apart:' });
         results.replaceChildren(...[
           h('h3', { text: 'Candidates' }), head,
           !rows.length ? h('p', { class: 'bad', text: 'Nothing fits. Allow a steeper tilt, a smaller share, or widen the latitude and height limits.' }) : null,
@@ -175,13 +191,13 @@
     if (window.KSPTerrain) window.KSPTerrain.onChange(() => { try { render(); } catch (e) { /* torn down */ } });
 
     function notes(body) {
+      const exact = body.exactSlope;
       return h('details', { class: 'card' }, h('summary', { text: 'How far to trust the numbers' }),
         h('ul', {},
-          h('li', { text: 'The slopes come from the game’s height map for the whole planet (about ' + fmt(body.cellKm[0] * 1000 / 32) + ' m per map pixel at this body). The game adds noise on top of it: hills, small craters and rocks that are not in the map. A region that looks flat here can still have a steep patch; one that looks steep is steep.' }),
-          h('li', { text: 'The map is 8-bit, so the height changes in steps (a few tens of metres); a "flat" region can hide gentle slopes below a degree or two.' }),
-          h('li', { text: 'Bodies without a height map (Minmus, Ike, Gilly, Bop, Pol) are shaped by noise alone: only biomes are shown for them.' }),
-          h('li', { text: 'Heights are the map’s heights; the true surface also depends on the noise and on a few fixed offsets, so expect them to be off by a few hundred metres.' }),
-          h('li', { text: 'To check a spot in the game, open the map view near the site and read the terrain slope there, or park a probe and tilt-check with the navball once landed. Treat the finder as a shortlist.' })));
+          exact ? h('li', { text: 'The slopes are those of the game’s exact ground (its terrain generator, height maps and noise, flat areas and craters), measured over ' + body.noiseBaseline + ' m at many points inside each region and summarised as three percentiles. They were computed once from the game’s files; the tilt of a vessel standing there also depends on how wide it is (the exact search below takes the width).' })
+            : h('li', { text: 'The slopes come from the game’s height map for the whole planet (about ' + fmt(body.cellKm[0] * 1000 / 32) + ' m per map pixel at this body). The game adds noise on top of it: hills, small craters and rocks that are not in the map. A region that looks flat here can still have a steep patch; one that looks steep is steep.' }),
+          body.hasHeight ? h('li', { text: 'Heights and relief are the height map’s; the exact ground is within a few hundred metres of them on average, and exact to the millimetre when the terrain pack is loaded.' }) : h('li', { text: 'This body has no height map (its ground is made by noise alone): there is no map height or relief here, only biomes and the slopes.' }),
+          h('li', { text: 'The game’s collision mesh follows the exact ground to about half a metre, and rocks (Breaking Ground) and boulders are not part of the ground. Treat the finder as a shortlist and check the site on the navball once landed.' })));
     }
     render();
     return { update: render };
@@ -197,19 +213,19 @@
     const nBiomes = body.biomes.length;
     const kids = [h('h3', { text: 'Region at ' + lonlat(pos) }),
       h('p', {}, h('button', { class: 'btn small', type: 'button', onclick: () => { s.near = { lat: pos.lat, lon: pos.lon }; changed(); } }, 'Use as reference point')),
-      h('p', { text: 'Biome ' + biome + (body.bio2[i] !== body.bio[i] ? ' (and ' + body.biomes[body.bio2[i]] + ')' : '') + (body.hasHeight ? '; map height ' + fmt(body.hMean[i]) + ' m; relief ' + fmt(body.relief[i] * 32) + ' m; slope half of the ground under ' + fmt(sl.q50, 1) + '°, 90% under ' + fmt(sl.q90, 1) + '°.' : '; no height map for this body.') }),
-      body.hasHeight ? h('p', { text: 'Share of the ground within ' + s.landTilt + '° (landing): ' + pct(Land.flatShare(sl, s.landTilt)) + '; within ' + s.stayTilt + '° (staying): ' + pct(Land.flatShare(sl, s.stayTilt)) + '.' }) : null];
+      h('p', { text: 'Biome ' + biome + (body.bio2[i] !== body.bio[i] ? ' (and ' + body.biomes[body.bio2[i]] + ')' : '') + (body.hasHeight ? '; map height ' + fmt(body.hMean[i]) + ' m; relief ' + fmt(body.relief[i] * 32) + ' m' : '') + (sl ? '; slope half of the ground under ' + fmt(sl.q50, 1) + '°, 90% under ' + fmt(sl.q90, 1) + '°.' : '; no slope data for this body.') }),
+      sl ? h('p', { text: 'Share of the ground within ' + s.landTilt + '° (landing): ' + pct(Land.flatShare(sl, s.landTilt)) + '; within ' + s.stayTilt + '° (staying): ' + pct(Land.flatShare(sl, s.stayTilt)) + '.' }) : null];
 
     // the exact ground, when the terrain pack is loaded: sample the region and count the points that are gentle enough
     const TR = window.KSPTerrain, Pqs = window.KSPPqs, fn = TR && Pqs ? TR.body(s.body) : null;
     if (fn && App.world.index.get(s.body)) {
       const R = App.world.index.get(s.body).radius, dLat = 180 / Land.GH, dLon = 360 / Land.GW / Math.max(0.2, Math.cos(pos.lat * Math.PI / 180));
       const N = 14, slopes = [];
-      for (let a = 0; a < N; a++) for (let b = 0; b < N; b++) slopes.push(Pqs.slopeAt(fn, R, pos.lat + (a / (N - 1) - 0.5) * dLat, pos.lon + (b / (N - 1) - 0.5) * Math.min(dLon, 360), 10));
+      for (let a = 0; a < N; a++) for (let b = 0; b < N; b++) slopes.push(Pqs.slopeAt(fn, R, pos.lat + (a / (N - 1) - 0.5) * dLat, pos.lon + (b / (N - 1) - 0.5) * Math.min(dLon, 360), s.baseline || 10));
       slopes.sort((x, y) => x - y);
       const share = (t) => slopes.filter((v) => v <= t).length / slopes.length;
       kids.push(h('h4', { text: 'Exact ground in this region' }),
-        h('p', { text: 'From the terrain pack (' + slopes.length + ' points, slope over 10 m): centre ' + fmt(fn.height(pos.lat, pos.lon)) + ' m, half of the ground under ' + fmt(slopes[Math.floor(slopes.length / 2)], 1) + '°, 90% under ' + fmt(slopes[Math.floor(slopes.length * 0.9)], 1) + '°. Share within ' + s.landTilt + '° (landing): ' + pct(share(s.landTilt)) + '; within ' + s.stayTilt + '° (staying): ' + pct(share(s.stayTilt)) + '.' }),
+        h('p', { text: 'From the terrain pack (' + slopes.length + ' points, slope over ' + (s.baseline || 10) + ' m): centre ' + fmt(fn.height(pos.lat, pos.lon)) + ' m, half of the ground under ' + fmt(slopes[Math.floor(slopes.length / 2)], 1) + '°, 90% under ' + fmt(slopes[Math.floor(slopes.length * 0.9)], 1) + '°. Share within ' + s.landTilt + '° (landing): ' + pct(share(s.landTilt)) + '; within ' + s.stayTilt + '° (staying): ' + pct(share(s.stayTilt)) + '.' }),
         h('p', { class: 'hint', text: 'These replace the coarse map figures above where they differ. Space-centre flats, Kerbin\'s polar caps and Minmus are not in the generator yet (see docs/terrain.md).' }));
     } else if (TR && Pqs) {
       kids.push(h('p', { class: 'hint', text: 'Load the terrain pack (Rover routes tab) to see the exact slope here.' }));

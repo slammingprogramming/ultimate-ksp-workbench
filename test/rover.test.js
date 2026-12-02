@@ -7,11 +7,13 @@ const Land = require('../js/landing.js');
 
 const KSC = { lat: -0.0972, lon: -74.5575 };
 
-test('only bodies with a height map are offered', () => {
+test('every body that has slope data is offered, a body with none is refused', () => {
   const b = Rover.bodies();
-  assert.ok(b.includes('Kerbin') && b.includes('Mun') && !b.includes('Minmus'));
-  const r = Rover.plan('Minmus', { lat: 0, lon: 0 }, { lat: 5, lon: 5 });
-  assert.ok(!r.ok && /height map/.test(r.error));
+  assert.ok(b.includes('Kerbin') && b.includes('Mun') && b.includes('Minmus') && b.includes('Gilly') && !b.includes('Jool'));
+  const r = Rover.plan('Jool', { lat: 0, lon: 0 }, { lat: 5, lon: 5 });
+  assert.ok(!r.ok && /No terrain data|slope data/.test(r.error));
+  const m = Rover.plan('Minmus', { lat: -15, lon: -80 }, { lat: -12, lon: -90 }, { maxSlope: 15 });
+  assert.ok(m.ok, 'across the Great Flats: ' + m.error);
 });
 
 test('every route starts at the start cell, ends at the goal cell and has steps of neighbouring cells', () => {
@@ -32,9 +34,9 @@ test('every route starts at the start cell, ends at the goal cell and has steps 
 });
 
 test('the shortest route is the shortest, the safest has the least risk, the fastest is the quickest (on one case)', () => {
-  const A = KSC, B = { lat: -6.5, lon: -143.9 };
+  const A = KSC, B = { lat: -6.5, lon: -143.9 };   // across Kerbin at 10 m the ground is rough: it takes a 30 degree limit to join them in every mode
   const p = {};
-  for (const m of Object.keys(Rover.MODES)) p[m] = Rover.plan('Kerbin', A, B, { maxSlope: 20, speed: 10, mode: m });
+  for (const m of Object.keys(Rover.MODES)) p[m] = Rover.plan('Kerbin', A, B, { maxSlope: 30, speed: 10, mode: m });
   for (const m of Object.keys(p)) assert.ok(p[m].ok, m);
   assert.ok(p.short.distanceKm <= p.fast.distanceKm + 1e-6 && p.short.distanceKm <= p.safe.distanceKm + 1e-6);
   assert.ok(p.fast.timeS <= p.short.timeS + 1e-6 && p.fast.timeS <= p.safe.timeS + 1e-6);
@@ -117,47 +119,39 @@ test('tipping: a wide low rover tips later than a narrow one, and the climb limi
   assert.ok(v.maxSlope <= t.climb + 1e-9 && v.tip && v.tip.ok);
 });
 
-// ---- terrain noise inside a cell ---------------------------------------------------------------------------------------------
-test('the roughness data covers every body with a height map, in a sensible range, and follows the noise settings of the game', () => {
+// ---- exact slopes inside a cell ---------------------------------------------------------------------------------------------
+test('the slope data comes from the exact generator and covers every body, in a sensible range', () => {
   const Rough = require('../js/rough-data.js');
   assert.strictEqual(Rough.baseline, 10);
+  assert.strictEqual(Rough.exact, true);
+  assert.strictEqual(Object.keys(Rough.bodies).length, 15);
   for (const name of Rover.bodies()) {
     const b = Land.body(name);
-    assert.ok(b.n50 && b.n25.length === Land.GW * Land.GH, name);
+    assert.ok(b.exactSlope && b.n50 && b.n25.length === Land.GW * Land.GH, name);
     let max = 0, bad = 0;
     for (let i = 0; i < b.n50.length; i++) { const a = b.n25[i], m = b.n50[i], c = b.n90[i]; if (!(a <= m && m <= c)) bad++; max = Math.max(max, c * Rough.step); }
     assert.strictEqual(bad, 0, name + ' percentiles are in order');
-    assert.ok(max < 63.75, name + ' stays under the stored range');
+    assert.ok(max <= 63.75, name + ' stays within the stored range');
   }
   const med = (name) => { const b = Land.body(name), a = Array.from(b.n50).sort((x, y) => x - y); return a[a.length >> 1] * Rough.step; };
-  assert.ok(med('Laythe') < 1.5, 'Laythe has two gentle octaves of noise');
-  assert.ok(med('Dres') > 5 && med('Dres') > 4 * med('Laythe'), 'Dres has twelve octaves of lumps');
+  assert.ok(med('Laythe') < med('Dres') && med('Dres') > 5, 'Dres is lumpy, Laythe gentle: ' + med('Laythe') + ' / ' + med('Dres'));
+  // Minmus' Great Flats are flat (the generator flattens them to sea level); Kerbin's polar caps too
+  const mm = Land.body('Minmus'), flats = [];
+  for (let i = 0; i < mm.bio.length; i++) if (mm.biomes[mm.bio[i]] === 'Great Flats') flats.push(mm.n90[i] * Rough.step);
+  assert.ok(flats.length > 20 && flats.sort((x, y) => x - y)[flats.length >> 1] < 1, 'Minmus Great Flats median of the 90th percentile slope: ' + flats[flats.length >> 1]);
+  const kb = Land.body('Kerbin'), cap = Land.cellAt(-85, 0), ci = cap.cy * Land.GW + cap.cx;
+  assert.ok(kb.n90[ci] * Rough.step < 1, 'the south polar cap is flat: ' + kb.n90[ci] * Rough.step);
 });
 
-test('combining the regional slope with the noise only ever adds ground over the limit', () => {
+test('with exact slopes the regional slope is not added to anything', () => {
   const b = Land.body('Mun');
   for (const i of [100, 2000, 4000, 6000]) {
-    const sl = Land.slopes(b, i), ns = Land.noiseSlopes(b, i);
+    assert.strictEqual(Land.noiseSlopes(b, i), null, 'the slopes are already the total');
+    const sl = Land.slopes(b, i);
     assert.strictEqual(Land.combinedShare(sl, null, 15), Land.flatShare(sl, 15));
-    let last = -1;
-    for (const lim of [2, 5, 10, 15, 25, 40]) {
-      const c = Land.combinedShare(sl, ns, lim);
-      assert.ok(c >= last - 1e-12, 'a higher limit never leaves less ground within it');
-      assert.ok(c <= Land.flatShare(sl, lim) + 1e-9, 'noise cannot make the ground flatter');
-      last = c;
-    }
   }
-});
-
-test('the rover plan can leave the terrain noise out, and with it the cells are rougher', () => {
-  const on = Rover.field('Mun', 15), off = Rover.field('Mun', 15, { rough: false });
-  assert.ok(on.rough && !off.rough);
-  let a = 0, c = 0;
-  for (let i = 0; i < on.risk.length; i++) { a += on.risk[i]; c += off.risk[i]; assert.ok(on.q50[i] >= off.q50[i] - 1e-6); }
-  assert.ok(a > c * 1.3, 'the Mun gets clearly rougher: ' + (a / on.risk.length).toFixed(3) + ' against ' + (c / on.risk.length).toFixed(3));
-  const A = { lat: 0, lon: 0 }, B = { lat: 20, lon: 60 };
-  const r1 = Rover.plan('Mun', A, B, { maxSlope: 20, mode: 'fast' }), r0 = Rover.plan('Mun', A, B, { maxSlope: 20, mode: 'fast', rough: false });
-  assert.ok(r1.ok && r0.ok && r1.timeS > r0.timeS, 'rougher ground is slower');
+  const f = Rover.field('Mun', 15);
+  assert.ok(!f.rough && f.risk.length === Land.GW * Land.GH);
 });
 
 test('refine: on exact ground the route goes through the one gap in a ridge, and a wall nothing can cross gives no route', () => {
@@ -171,4 +165,30 @@ test('refine: on exact ground the route goes through the one gap in a ridge, and
   assert.ok(r.maxSlope <= 25 && r.distanceKm > 0 && r.timeS > 0);
   const wall = Rover.refine({ height: (lat, lon) => (Math.abs(lon - 0.5) < 0.02 ? 800 : 0) }, R, route, { maxSlope: 25, spacing: 40, halfWidth: 1500 });
   assert.ok(!wall.ok && /No chain/.test(wall.reason));
+});
+
+test('refine: a route next to a pole and one across the antimeridian are planned on the same flat grid', () => {
+  const R = 200000, flat = { height: () => 0 };
+  const dist = (a, b) => { const D = Math.PI / 180, c = Math.sin(a.lat * D) * Math.sin(b.lat * D) + Math.cos(a.lat * D) * Math.cos(b.lat * D) * Math.cos((a.lon - b.lon) * D); return R * Math.acos(Math.max(-1, Math.min(1, c))); };
+  const pole = [{ lat: 89.5, lon: 10 }, { lat: 89.5, lon: 190 }];                  // over the pole itself: 1 degree of arc
+  const rp = Rover.refine(flat, R, pole, { maxSlope: 20, spacing: 200, halfWidth: 3000 });
+  assert.ok(rp.ok, rp.reason);
+  assert.ok(rp.distanceKm * 1000 > 0.95 * dist(pole[0], pole[1]) && rp.distanceKm * 1000 < 1.09 * dist(pole[0], pole[1]), 'length ' + rp.distanceKm + ' km against ' + dist(pole[0], pole[1]) / 1000);
+  const wrap = [{ lat: 0, lon: 179.5 }, { lat: 0, lon: -179.5 }];
+  const rw = Rover.refine(flat, R, wrap, { maxSlope: 20, spacing: 200, halfWidth: 3000 });
+  assert.ok(rw.ok, rw.reason);
+  assert.ok(rw.distanceKm * 1000 > 0.95 * dist(wrap[0], wrap[1]) && rw.distanceKm * 1000 < 1.09 * dist(wrap[0], wrap[1]), 'across the antimeridian ' + rw.distanceKm);
+  assert.ok(!Rover.refine(flat, R, [{ lat: 0, lon: 0 }, { lat: 0, lon: 90 }], { spacing: 5000, halfWidth: 20000 }).ok, 'a quarter of the world is not one flat grid');
+});
+
+test('a rover from a craft: the weight is shared by the wheels from where the centre of mass is, and climbing moves load to the rear wheels', () => {
+  const v = Rover.vehicle(wheelCraft('roverWheel1', 4), KERBIN);
+  assert.ok(v.ok && v.loadsStatic, 'statics are used for four wheels');
+  const W = v.mass * v.g, sum = (a) => a.reduce((x, y) => x + y, 0);
+  assert.ok(Math.abs(sum(v.loads) - W) < 1e-6 * W + 1e-9, 'the wheels carry the whole weight: ' + sum(v.loads) + ' vs ' + W);
+  assert.ok(Math.max(...v.loads) < 0.4 * W && Math.min(...v.loads) > 0.1 * W, 'a symmetric rover loads its wheels about evenly');
+  const up = v.loadsAt(25);                                   // wheels 0 and 1 are in front (z = +1), 2 and 3 behind
+  assert.ok(up[2] + up[3] > up[0] + up[1], 'on a climb the rear wheels carry more');
+  assert.ok(Math.abs(sum(up) - W * Math.cos(25 * Math.PI / 180)) < 1e-6 * W, 'the weight across the slope is W cos(slope)');
+  assert.ok(v.driveShare > 0.99, 'all four are driven');
 });

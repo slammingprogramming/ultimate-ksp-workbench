@@ -11,6 +11,7 @@
   const Aero = window.KSPAero;
   const Sim = window.KSPFlightSim;
   const Th = window.KSPThermal;
+  const Rb = window.KSPRobotics;
   const h = App.h;
 
   const field = (label, el) => h('div', { class: 'field' }, h('label', { text: label }), el);
@@ -150,6 +151,55 @@
           : h('div', { class: 'status bad', text: lv.reason }),
       ));
 
+
+      // ---- pitch stability: the neutral point -----------------------------------------------------------------------
+      if (lv.ok) {
+        const sb = Aero.stability(model, body, s.alt, s.speed, { fuel: s.fuel });
+        if (sb) {
+          const row = (name, x) => x ? [name, x.margin === null ? '–' : f1(x.margin * 100) + ' cm behind the centre of mass (' + f1(x.share * 100) + '% of the craft’s length)', x.stable ? 'stable' : 'unstable', f1(x.dM) + ' kN·m per degree'] : [name, '–', '–', '–'];
+          parts.push(h('div', { class: 'card' }, h('h3', {}, 'Pitch stability (static margin)'),
+            h('div', { class: 'scroll' }, h('table', {}, h('thead', {}, h('tr', {}, ['Propellant', 'Neutral point', 'Verdict', 'Moment per degree of angle of attack'].map((t) => h('th', { text: t })))),
+              h('tbody', {}, [row('As set above', sb.full), row('Nearly empty (5%)', sb.empty)].map((r) => h('tr', {}, r.map((x) => h('td', { text: x }))))))),
+            h('p', { class: 'hint' }, 'The neutral point is where the change of the aerodynamic force with angle of attack acts. Behind the centre of mass the craft is stable (a gust that raises the nose pushes it back down): the further behind, the stiffer. Ahead of it the craft diverges and needs a pilot or SAS. ' +
+              (sb.shift !== null ? 'The centre of mass moves ' + f1(Math.abs(sb.shift) * 100) + ' cm ' + (sb.shift > 0 ? 'back' : 'forward') + ' as the tanks drain. ' : '') +
+              'Measured at the trimmed angle of attack for this altitude and speed, from the aerodynamic forces only (engine thrust is left out); a margin of a few percent of the length is typical for a plane that is easy to fly.')));
+        }
+      }
+
+      // ---- servos (Breaking Ground hinges, pistons, rotation servos) ---------------------------------------------------
+      if (Rb) {
+        let sv = null;
+        try { sv = Rb.check(craft, model, body, { fuel: s.fuel }); } catch (e) { sv = null; }
+        if (sv && sv.rows.length) {
+          parts.push(h('div', { class: 'card' }, h('h3', {}, 'Servos on ' + body.name + ' (gravity ' + f1(sv.g) + ' m/s²)'),
+            h('div', { class: 'scroll' }, h('table', {}, h('thead', {}, h('tr', {}, ['Servo', 'Kind', 'Holds', 'Load', 'Motor output', 'Moving mass t', 'Lever m', 'Range', 'Top rate', 'Full sweep s', 'Charge/s moving'].map((t) => h('th', { text: t })))),
+              h('tbody', {}, sv.rows.map((r) => h('tr', { class: r.holds ? '' : 'bad' }, [r.id, r.label, r.holds ? 'yes (x' + f1(r.margin) + ')' : 'NO (needs x' + f1(1 / r.margin) + ' the motor)', f1(r.load) + ' ' + r.unit, f1(r.motor) + ' ' + r.unit, f1(r.movingMass), f1(r.lever), f0(r.range) + (r.kind === 'piston' ? ' m' : '°'), f1(r.vmax) + (r.kind === 'piston' ? ' m/s' : '°/s'), r.traverseTime === null ? '–' : f1(r.traverseTime), f1(r.ec)].map((x) => h('td', { text: x }))))))),
+            h('p', { class: 'hint', text: 'A static check: the weight of everything on the moving side of the servo (what hangs on its top node) times its lever, against the motor output the part file gives (hinges and rotation servos in kN·m, pistons in kN). The hinge axis is not in the craft file, so the load is the worst case with the lever across gravity; a rotation servo with a vertical axis is not loaded by gravity. The charge is the rule of the game (rate × motor output × speed over the reference speed) while moving at the top rate. Inertia, flex of the joints and the damping of the servo itself are not modelled.' })));
+        }
+      }
+
+      // ---- performance speeds and cruising altitude ------------------------------------------------------------
+      {
+        const out = h('div', {}), status = h('div', { class: 'status' });
+        parts.push(h('div', { class: 'card' }, h('h3', {}, 'Best speeds and cruising altitude'),
+          h('p', { class: 'hint', text: 'At each altitude: the stall (slowest level speed), the top speed, the best glide (most lift per drag, engines off), the speed for the longest range (most distance per tonne of propellant) and the longest endurance (least propellant per second). The best cruising altitude is the one with the longest range. It solves level flight at many speeds and altitudes, so it takes some seconds.' }),
+          h('button', { class: 'btn', type: 'button', onclick: () => {
+            status.className = 'status'; status.textContent = 'Working…';
+            setTimeout(() => {
+              try {
+                const ca = Aero.cruiseAltitudes(model, body, { fuel: s.fuel });
+                status.textContent = '';
+                const per = (x) => (x ? (x.unit === 't' ? f1(x.perUnit / 1000) + ' km/t' : f1(x.perUnit) + ' m per charge') : '–');
+                out.replaceChildren(...[
+                  ca.bestRange ? h('p', {}, 'Longest range at ' + km(ca.bestRange.alt) + ' and ' + f0(ca.bestRange.range.V) + ' m/s: ' + per(ca.bestRange.range) + '. Fastest at ' + (ca.fastest ? km(ca.fastest.alt) + ' (' + f0(ca.fastest.vmax) + ' m/s)' : '–') + '.') : h('p', { text: 'No altitude gave sustained level flight.' }),
+                  h('div', { class: 'scroll' }, h('table', {}, h('thead', {}, h('tr', {}, ['Altitude', 'Stall m/s', 'Top m/s', 'Best glide m/s', 'Glide ratio', 'Sink m/s', 'Best range m/s', 'Range', 'Best endurance m/s'].map((t) => h('th', { text: t })))),
+                    h('tbody', {}, ca.rows.map((r) => h('tr', { class: ca.bestRange === r ? 'good' : '' }, [km(r.alt), f0(r.stall), r.vmax === null ? '–' : f0(r.vmax), r.glide ? f0(r.glide.V) : '–', r.glide ? f1(r.glide.ld) : '–', r.glide ? f1(r.glide.sink) : '–', r.range ? f0(r.range.V) : '–', per(r.range), r.endurance ? f0(r.endurance.V) : '–'].map((x) => h('td', { text: x }))))))),
+                ]);
+              } catch (e) { status.className = 'status bad'; status.textContent = 'Could not work it out: ' + e.message; }
+            }, 30);
+          } }, 'Work out the speeds and altitudes'),
+          status, out));
+      }
 
       // ---- sideways stability ----------------------------------------------------------------------------------
       if (lv.ok) {
@@ -311,16 +361,17 @@
         const Bn = s.burn || (s.burn = { seconds: 120, throttle: 100 }), res = h('div', {});
         const show = () => {
           try {
-            const r = Th.burn(model, Bn.seconds, Bn.throttle / 100, { fuel: s.fuel });
+            const r = Th.burn(model, Bn.seconds, Bn.throttle / 100, { fuel: s.fuel, sun: Bn.sun });
             res.replaceChildren(...[r.engines ? h('div', { class: 'scroll' }, h('table', {}, h('thead', {}, h('tr', {}, ['Part', 'Core K', 'Core limit K', 'Skin K'].map((t) => h('th', { text: t })))),
               h('tbody', {}, r.rows.slice(0, 8).map((x) => h('tr', { class: x.fails ? 'bad' : '' }, [x.id, f0(x.peakCore), f0(x.maxT), f0(x.peakSkin)].map((t) => h('td', { text: t }))))))) : h('p', { class: 'hint', text: 'This craft has no engine.' })]);
           } catch (e) { res.replaceChildren(h('p', { class: 'status bad', text: 'Could not work it out: ' + e.message })); }
         };
         parts.push(h('div', { class: 'card' }, h('h3', {}, 'Engine heat in a long burn'),
           h('div', { class: 'row' }, field('Burn seconds', num(Bn.seconds, (v) => { Bn.seconds = v === null ? 120 : v; changed(); }, { size: 5, label: 'burn length' })),
-            field('Throttle %', num(Bn.throttle, (v) => { Bn.throttle = v === null ? 100 : v; changed(); }, { size: 4, label: 'burn throttle' }))),
+            field('Throttle %', num(Bn.throttle, (v) => { Bn.throttle = v === null ? 100 : v; changed(); }, { size: 4, label: 'burn throttle' })),
+            field('Sunlight W/m²', num(Bn.sun, (v) => { Bn.sun = v === null ? 0 : v; changed(); }, { size: 6, label: 'sunlight flux', placeholder: '0 = shade' }))),
           (show(), res),
-          h('p', { class: 'hint', text: 'In vacuum, every engine burning for that long: the game pushes heatProduction x 0.025 kelvin per second into the engine’s core (more above its Mach limit), and the part loses it by radiation and conduction to its neighbours. Sunlight and engine-plate cooling are not included.' })));
+          h('p', { class: 'hint', text: 'In vacuum, every engine burning for that long: the game pushes heatProduction x 0.025 kelvin per second into the engine’s core (more above its Mach limit), and the part loses it by radiation and conduction to its neighbours. Sunlight (a tumbling craft takes a quarter of its area in the light; about 1,414 W/m² at the home world’s orbit, 0 for shade) is added if you give a flux. Engine-plate cooling is not modelled by the game either.' })));
       }
 
       // ---- entry from orbit ------------------------------------------------------------------------------------

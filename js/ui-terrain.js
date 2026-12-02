@@ -62,7 +62,7 @@
       h('div', { class: 'row' }, file, T.pack ? h('button', { class: 'btn ghost', type: 'button', onclick: () => T.forget() }, 'Forget the pack') : null),
       T.busy ? h('p', { class: 'status', role: 'status', text: 'Reading the pack…' }) : null,
       T.error ? h('p', { class: 'status bad', role: 'status', text: T.error }) : null,
-      T.pack ? h('p', { class: 'status ok', role: 'status', text: 'Loaded ' + T.label + ': ' + T.pack.names().join(', ') + '. Heights agree with objects lying on the ground in the game to a metre or two; the flat areas of the space centre and the other launch sites, and the polar caps of Kerbin, are not in the generator yet.' }) : null);
+      T.pack ? h('p', { class: 'status ok', role: 'status', text: 'Loaded ' + T.label + ': ' + T.pack.names().join(', ') + '. Heights agree with where the game places objects on the ground to a few millimetres, and with its collision mesh to about half a metre (docs/terrain.md).' }) : null);
   };
   window.KSPTerrain = T;
 })();

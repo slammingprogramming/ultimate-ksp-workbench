@@ -44,6 +44,12 @@ MISSION
 			id = a0000000-0000-0000-0000-000000000002
 			category = Spawnable
 			isObjective = False
+			TESTGROUPS
+			{
+				TESTGROUP
+				{
+				}
+			}
 			TONODEIDS
 			{
 				nodeID = a0000000-0000-0000-0000-000000000003
@@ -111,6 +117,14 @@ MISSION
 			id = a0000000-0000-0000-0000-000000000004
 			category = CurrencyAndScore
 			isObjective = False
+			TESTGROUPS
+			{
+				TESTGROUP
+				{
+				}
+			}
+			isEndNode = True
+			missionEndOptions = Success
 			ACTIONS
 			{
 				ACTIONMODULE

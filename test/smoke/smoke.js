@@ -117,6 +117,7 @@ async function main() {
     await page.selectOption('#tab-rendezvous select[aria-label="Chaser vessel"]', { index: 0 });
     await page.click('#tab-rendezvous button:has-text("Search the cheapest intercept")');
     await page.waitForSelector('#tab-rendezvous >> text=Burn to match', { timeout: 30000 });
+    await page.waitForSelector('#tab-rendezvous >> text=The pull of the magnets', { timeout: 30000 });
     assert.ok(!/null|undefined|NaN/.test(await page.innerText('#tab-rendezvous')), 'rendezvous tab shows no null/undefined/NaN');
     step('rendezvous');
 
@@ -133,6 +134,10 @@ async function main() {
     await page.waitForSelector('#tab-missionfile >> text=Reach 5 km', { timeout: 10000 });
     assert.match(await page.innerText('#tab-missionfile'), /Altitude > 5 km/);
     assert.ok(!/null|undefined|NaN/.test(await page.innerText('#tab-missionfile')), 'mission files tab shows no null/undefined/NaN');
+    await page.click('#tab-missionfile button:has-text("Start the walk-through")');
+    await page.waitForSelector('#tab-missionfile >> text=Next: Reach 5 km', { timeout: 10000 });
+    await page.click('#tab-missionfile input[aria-label^="Altitude"]');
+    await page.waitForSelector('#tab-missionfile >> text=The mission has ended: success', { timeout: 10000 });
     step('mission files');
 
     // Manoeuvre burn + patched conics on the example's first orbiting vessel, then the tracker's mouse and keyboard navigation
@@ -262,6 +267,10 @@ async function main() {
       await page.waitForSelector('#tab-landing >> text=Exact ground in this region', { timeout: 60000 });
       assert.ok(!/NaN|undefined/.test(await page.innerText('#tab-landing')), 'exact landing details show no NaN');
       step('landing: exact ground (terrain pack)');
+      await page.click('#tab-landing button:has-text("Find on the exact ground")');
+      await page.waitForSelector('#tab-landing >> text=On the exact ground (slope over', { timeout: 120000 });
+      assert.ok(!/NaN|undefined/.test(await page.innerText('#tab-landing')), 'exact landing search shows no NaN');
+      step('landing: search on the exact ground (terrain pack)');
     }
 
     // Network plan: the example sites, a short look-ahead, one generated stage

@@ -52,3 +52,34 @@ test('the stock Making History missions all read (needs KSP_DIR)', { skip: !dir 
     assert.ok(m && m.nodes.length > 0, d);
   }
 });
+
+test('walk through: the first connected node whose tests are met becomes active, empty groups pass at once, docked nodes without tests are activated, end options decide the outcome', () => {
+  const node = (id, o) => 'NODE\n{\n id = ' + id + '\n title = ' + (o.title || id) + '\n isStartNode = ' + !!o.start + '\n isEndNode = ' + !!o.end + '\n missionEndOptions = ' + (o.out || 'Success') + '\n' +
+    (o.groups === undefined ? ' TESTGROUPS\n {\n TESTGROUP\n {\n }\n }\n' : ' TESTGROUPS\n {\n' + o.groups.map((g) => ' TESTGROUP\n {\n' + g.map((t) => ' TESTMODULE\n {\n name = TestVesselAltitude\n comparisonOperator = GreaterThan\n altitude = ' + t + '\n useRadarAltimiter = False\n }\n').join('') + ' }\n').join('') + ' }\n') +
+    (o.next ? ' TONODEIDS\n {\n' + o.next.map((x) => ' nodeID = ' + x + '\n').join('') + ' }\n' : '') + (o.docked ? ' DOCKEDNODEIDS\n {\n' + o.docked.map((x) => ' nodeID = ' + x + '\n').join('') + ' }\n' : '') +
+    (o.score ? ' ACTIONS\n {\n ACTIONMODULE\n {\n name = ActionMissionScore\n SCOREMODULES\n {\n SCOREMODULE\n {\n bonusScore = ' + o.score + '\n }\n }\n }\n }\n' : '') + '}\n';
+  const text = 'MISSION\n{\n id = m\n idName = walk\n NODES\n{\n' + [
+    node('S', { start: true, next: ['A'], docked: ['D'] }),
+    node('A', { next: ['B', 'F'], groups: [[]] }),
+    node('B', { next: ['E'], groups: [['5000']], score: 100, title: 'Reach 5 km' }),
+    node('F', { end: true, out: 'Fail', groups: [['-100']], title: 'Crashed' }),
+    node('E', { end: true, score: 50 }),
+    node('D', { title: 'Hello' }),
+  ].join('') + '}\n}\n';
+  const m = MF.parse(text);
+  assert.ok(m && m.byId.B && m.byId.S.docked[0] === 'D');
+  const met = new Set(), st = MF.start(m);
+  MF.settle(m, st, met);
+  assert.strictEqual(st.active, 'A', 'A has only an empty group: it passes, B needs altitude');
+  assert.ok(st.log.some((l) => l.id === 'D'), 'the docked node without tests is activated with the start node');
+  const p = MF.pending(m, st, met);
+  assert.deepStrictEqual(p.map((x) => x.id), ['B', 'F']);
+  met.add(MF.key('B', 0, 0));
+  MF.settle(m, st, met);
+  assert.strictEqual(st.active, 'E');
+  assert.deepStrictEqual([st.done.success, st.score], [true, 150]);
+  // the other branch: the first node in connector order that passes wins, and a Fail end node fails the mission
+  const st2 = MF.start(m), met2 = new Set([MF.key('F', 0, 0)]);
+  MF.settle(m, st2, met2);
+  assert.deepStrictEqual([st2.active, st2.done.success], ['F', false]);
+});

@@ -8,10 +8,9 @@
  * What the numbers are: each cell knows its mean height and the 25th, 50th and 90th percentile of the slope inside it, measured on the game's own height map
  * (see landing.js). So a cell with a median slope of 8 degrees and a 90th percentile of 20 has about one tenth of its ground steeper than 20 degrees. A route
  * through the cell is "safe" for a slope limit when little of it is steeper than the limit. The grid is regional: it cannot see where a crater wall, a boulder field
- * or a gully is. The game adds terrain noise on top of the height map, and js/rough-data.js holds, per cell, the slope of that noise over a short distance (10 m),
- * computed from the game's own noise modules (see scripts/build-roughness-data.js); it is added to the regional slope (the two tilts add as the square root of the sum
- * of the squares of their tangents), so a cell that is flat on the height map but covered in hills is no longer taken for a billiard table. The positions of the single
- * bumps are not known (the game seeds its random tables at run time), so this plans corridors, and the last kilometres still need eyes.
+ * or a gully is. The percentiles are the slope of the game's exact ground over 10 m (js/rough-data.js, made from the terrain generator with scripts/build-slope-data.js), so
+ * craters, hills and flat areas are in them; older data held only the slope of the noise on top of the height map (Land.noiseSlopes) and is still added when found.
+ * The positions of single bumps are not in the cells, so this plans corridors; Rover.refine plans on the exact ground with the terrain pack, and the last kilometres still need eyes.
  * The speed model (slower on steeper ground) is an assumption of this tool, not a game rule, unless a vehicle is given: then the speed and the steepest slope
  * come from the craft's own wheels (the motor's torque curve over the speed of the rim, the wheel radius, the traction the wheel's friction curve allows, the
  * weight) and the charge from the motors' rates.
@@ -52,17 +51,17 @@
   function field(name, maxSlope, opts) {
     const b = Land.body(name);
     if (!b) return { error: 'No terrain data for ' + name };
-    if (!b.hasHeight) return { error: name + ' has no height map in the game files (its terrain is made of noise), so slopes are not known here. Use the Landing tab for its biomes.' };
+    if (!b.hasSlope) return { error: name + ' has no slope data here (its terrain is made of noise and the exact slopes are not in js/rough-data.js yet). Use the Landing tab for its biomes.' };
     const ocean = Land.OCEAN.indexOf(name) >= 0 && !(opts && opts.water);
     const risk = new Float32Array(N), alt = new Float32Array(N), water = new Uint8Array(N), q50 = new Float32Array(N), q90 = new Float32Array(N);
-    const rough = !(opts && opts.rough === false) && !!b.n50;           // add the slope of the game's terrain noise inside the cell to the regional slope
+    const rough = !(opts && opts.rough === false) && !!b.n50 && !b.exactSlope;           // (older data only) add the slope of the game's terrain noise inside the cell to the regional slope
     const comb = (x, y) => Math.atan(Math.hypot(Math.tan(x * DEG), Math.tan(y * DEG))) / DEG;
     for (let i = 0; i < N; i++) {
       const sl = Land.slopes(b, i), ns = rough ? Land.noiseSlopes(b, i) : null;
       risk[i] = 1 - Land.combinedShare(sl, ns, maxSlope);
-      alt[i] = b.hMean[i];
+      alt[i] = b.hMean ? b.hMean[i] : 0;
       q50[i] = ns ? comb(sl.q50, ns.q50) : sl.q50; q90[i] = ns ? comb(sl.q90, ns.q90) : sl.q90;
-      water[i] = ocean && b.hMean[i] <= 0 ? 1 : 0;
+      water[i] = ocean && b.hMean && b.hMean[i] <= 0 ? 1 : 0;
     }
     return { body: b, risk: risk, alt: alt, water: water, q50: q50, q90: q90, rough: rough };
   }
@@ -135,6 +134,51 @@
     return { ok: true, climb: climb, descend: descend, side: side, height: h, wheelbase: Math.max(...xs) - Math.min(...xs), track: Math.max(...ys) - Math.min(...ys) };
   }
 
+  /** How the weight is carried by the wheels, from the positions of the wheels and the centre of mass (statics on the contact plane; the springs of the suspension are not
+   *  followed, so this is the load of wheels that sit level). Returns a function loads(deg) -> the normal force on each wheel (kN, in the order of `wheels`) for a craft of weight
+   *  W (kN) climbing a slope of deg degrees: the weight across the slope is W cos(deg) and the pull down the slope at the height of the centre of mass moves load to the rear wheels.
+   *  The distribution is the smallest set of loads that balances (a lone wheel under the centre of mass takes everything; wheels outside the centre of mass's side lift off). */
+  function wheelLoads(craft, W, opts) {
+    const model = Aero.build(craft, { forward: opts.forward, up: opts.up });
+    const f = model.f, u = model.u;
+    const dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+    const r = [f[1] * u[2] - f[2] * u[1], f[2] * u[0] - f[0] * u[2], f[0] * u[1] - f[1] * u[0]];
+    const pts = [];
+    for (const p of craft.parts) {
+      const fd = p.db && FD.parts[p.db.id];
+      if (!fd || !fd.wheel) continue;
+      const base = fd.wheel.find((w) => w.kind === 'base'), motor = fd.wheel.find((w) => w.kind === 'motor');
+      if (!base || !base.radius) continue;
+      if (!motor && /LEG/i.test(String(base.type || ''))) continue;
+      pts.push({ x: dot(p.pos, f), y: dot(p.pos, r), z: dot(p.pos, u) - base.radius });
+    }
+    if (pts.length < 3) return null;
+    const cm = Aero.ready(model, model.fuel).cm, cx = dot(cm, f), cy = dot(cm, r), cz = dot(cm, u);
+    const z0 = pts.reduce((a, p) => a + p.z, 0) / pts.length, h = Math.max(0.01, cz - z0);
+    const solve3 = (M, b) => {                                                         // Cramer's rule
+      const det = (m) => m[0][0] * (m[1][1] * m[2][2] - m[1][2] * m[2][1]) - m[0][1] * (m[1][0] * m[2][2] - m[1][2] * m[2][0]) + m[0][2] * (m[1][0] * m[2][1] - m[1][1] * m[2][0]);
+      const D = det(M); if (Math.abs(D) < 1e-12) return null;
+      return [0, 1, 2].map((k) => { const m = M.map((row, i) => row.map((v, j) => (j === k ? b[i] : v))); return det(m) / D; });
+    };
+    return (deg) => {
+      const t = Math.tan(deg * DEG), Wn = W * Math.cos(deg * DEG), xc = cx - h * t;
+      let act = pts.map((_, i) => i);
+      const N = pts.map(() => 0);
+      for (let guard = 0; guard < pts.length; guard++) {
+        const rows = act.map((i) => [1, pts[i].x, pts[i].y]);
+        const G = [0, 1, 2].map((a) => [0, 1, 2].map((b) => rows.reduce((s, row) => s + row[a] * row[b], 0)));
+        const lam = act.length >= 3 ? solve3(G, [Wn, Wn * xc, Wn * cy]) : null;
+        if (!lam) { act.forEach((i) => { N[i] = Wn / act.length; }); break; }
+        let neg = -1, worst = 0;
+        act.forEach((i, k) => { const n = rows[k][0] * lam[0] + rows[k][1] * lam[1] + rows[k][2] * lam[2]; N[i] = n; if (n < worst) { worst = n; neg = i; } });
+        if (neg < 0) break;
+        N[neg] = 0; act = act.filter((i) => i !== neg);
+        if (act.length < 3) { act.forEach((i) => { N[i] = Wn / act.length; }); break; }
+      }
+      return N.map((n) => Math.max(0, n));
+    };
+  }
+
   function vehicle(craft, body, opts) {
     opts = opts || {};
     const g = opts.g || (body.gm / (body.radius * body.radius));
@@ -152,10 +196,13 @@
     if (!driven.length) return { ok: false, reason: wheels.length ? 'None of the ' + wheels.length + ' wheel(s) has a motor.' : 'No wheels in this craft.' };
     const mass = Craft.summarize(craft).mass;                                       // tonnes, as saved (propellant and charge included)
     const W = mass * g;                                                              // kN
-    const share = W / wheels.length;                                                 // weight carried by each wheel, kN
+    let loadsFn = null;
+    try { loadsFn = wheelLoads(craft, W, opts); } catch (e) { loadsFn = null; }
+    if (loadsFn && loadsFn(0).length !== wheels.length) loadsFn = null;
+    const loadOf = (deg) => (loadsFn ? loadsFn(deg || 0) : wheels.map(() => (W * Math.cos((deg || 0) * DEG)) / wheels.length));       // weight on each wheel, kN
     const curveAt = (k, x) => { if (x <= k[0][0]) return k[0][1]; for (let i = 1; i < k.length; i++) if (x <= k[i][0]) return k[i - 1][1] + ((k[i][1] - k[i - 1][1]) * (x - k[i - 1][0])) / (k[i][0] - k[i - 1][0] || 1); return 0; };
     const vcap = Math.min(...driven.map((w) => w.motor.drive || Infinity));
-    const force = (v, deg) => driven.reduce((a, w) => a + Math.min(curveAt(w.motor.torque, v) / w.r, w.mu * share * Math.cos((deg || 0) * DEG)), 0);   // kN; the wheel presses on the ground with the part of the weight across the slope
+    const force = (v, deg) => { const L = loadOf(deg); return wheels.reduce((a, w, i) => a + (w.motor ? Math.min(curveAt(w.motor.torque, v) / w.r, w.mu * L[i]) : 0), 0); };   // kN; every wheel presses on the ground with its share of the weight across the slope
     const need = (deg) => W * (Math.sin(deg * DEG) + rolling * Math.cos(deg * DEG));
     const speed = (deg) => {
       const R = need(deg);
@@ -177,7 +224,8 @@
       if (tip.climb < maxSlope) { warnings.push('It would tip over backwards on a slope above about ' + tip.climb.toFixed(0) + '° (the traction would allow ' + maxSlope.toFixed(0) + '°): the slope limit is lowered to that.'); maxSlope = tip.climb; }
       if (tip.side < 20) warnings.push('It tips over sideways on a cross slope of about ' + tip.side.toFixed(0) + '°: keep to ground that is flat across the route.');
     }
-    return { ok: true, tip: tip, top: speed(0), maxSlope: maxSlope, speed: speed, ec: ec, wheels: wheels.length, driven: driven.length, mass: mass, g: g, force0: force(0, 0), cap: vcap, warnings: warnings };
+    const L0 = loadOf(0), driveShare = W > 0 ? wheels.reduce((a, w, i) => a + (w.motor ? L0[i] : 0), 0) / W : 0;
+    return { ok: true, loads: L0, loadsAt: loadOf, driveShare: driveShare, loadsStatic: !!loadsFn, tip: tip, top: speed(0), maxSlope: maxSlope, speed: speed, ec: ec, wheels: wheels.length, driven: driven.length, mass: mass, g: g, force0: force(0, 0), cap: vcap, warnings: warnings };
   }
 
   /**
@@ -259,6 +307,7 @@
    * spacing. fn = { height(lat, lon) }, R = radius (m). path = [{lat, lon}] the coarse route (at least 2 points). opts: maxSlope (deg, 20), mode, speed (8 m/s), vehicle,
    * spacing (m; default so that the corridor has about 40,000 nodes), halfWidth (m; default 15% of the route's length but at least 3 spacings), maxNodes (40000).
    * Returns { ok, path: [{lat, lon, alt}], distanceKm, timeS, climbM, descentM, maxSlope (steepest move, deg), spacing, nodes } or { ok: false, reason }.
+   * The grid is a plane laid over the route (azimuthal equidistant about the route's centre), so poles and the antimeridian need no special case.
    * The slope is the slope over `spacing` metres: bumps smaller than that are not seen (walk the result with the 10 m check afterwards).
    */
   function refine(fn, R, path, opts) {
@@ -266,10 +315,23 @@
     if (!fn || !path || path.length < 2) return { ok: false, reason: 'The exact ground and a route are needed.' };
     const D2R = Math.PI / 180, maxSlope = opts.maxSlope === undefined ? 20 : opts.maxSlope, mode = opts.mode || 'fast';
     const veh = opts.vehicle && opts.vehicle.ok ? opts.vehicle : null, vmax = veh ? Math.max(0.1, veh.top) : opts.speed || 8;
-    const lat0 = path.reduce((t, p) => t + p.lat, 0) / path.length;
-    if (Math.abs(lat0) > 80) return { ok: false, reason: 'The corridor grid is laid out in latitude and longitude, which is not usable this close to a pole.' };
-    const mLat = R * D2R, mLon = R * D2R * Math.cos(lat0 * D2R);                    // metres per degree
-    const pts = path.map((p) => [p.lon * mLon, p.lat * mLat]);                      // local metres east and north (the route is regional)
+    // The grid lives in a plane laid over the route (azimuthal equidistant projection about the route's centre), not in latitude and longitude: degrees of longitude shrink to
+    // nothing at a pole and wrap at the antimeridian, a plane does neither. A route is regional, so the plane stays true to a few per cent out to 0.6 rad (the stretch is x/sin x).
+    const unit = (p) => { const c = Math.cos(p.lat * D2R); return [c * Math.cos(p.lon * D2R), c * Math.sin(p.lon * D2R), Math.sin(p.lat * D2R)]; };
+    const U = path.map(unit), cen = [0, 0, 0];
+    for (const u of U) { cen[0] += u[0]; cen[1] += u[1]; cen[2] += u[2]; }
+    const cl = Math.hypot(cen[0], cen[1], cen[2]);
+    if (cl < 1e-6) return { ok: false, reason: 'The route spans opposite sides of the world; plan it in legs.' };
+    for (let k = 0; k < 3; k++) cen[k] /= cl;
+    let east = [-cen[1], cen[0], 0]; const el = Math.hypot(east[0], east[1]);
+    east = el > 1e-9 ? [east[0] / el, east[1] / el, 0] : [1, 0, 0];                    // exactly at a pole any east will do
+    const north = [cen[1] * east[2] - cen[2] * east[1], cen[2] * east[0] - cen[0] * east[2], cen[0] * east[1] - cen[1] * east[0]];
+    const dot = (a2, b2) => a2[0] * b2[0] + a2[1] * b2[1] + a2[2] * b2[2];
+    const toPlane = (u) => { const c = Math.max(-1, Math.min(1, dot(cen, u))), th = Math.acos(c); const px = dot(east, u), py = dot(north, u), r = Math.hypot(px, py); return r < 1e-12 ? [0, 0] : [(px / r) * th * R, (py / r) * th * R]; };
+    const fromPlane = (x, y) => { const rho = Math.hypot(x, y), th = rho / R; if (rho < 1e-9) return { lat: Math.asin(cen[2]) / D2R, lon: Math.atan2(cen[1], cen[0]) / D2R };
+      const dx = x / rho, dy = y / rho, st = Math.sin(th), ct = Math.cos(th); const v = [0, 1, 2].map((k) => ct * cen[k] + st * (dx * east[k] + dy * north[k]));
+      return { lat: Math.asin(Math.max(-1, Math.min(1, v[2]))) / D2R, lon: Math.atan2(v[1], v[0]) / D2R }; };
+    const pts = U.map(toPlane);
     let len = 0; for (let k = 1; k < pts.length; k++) len += Math.hypot(pts[k][0] - pts[k - 1][0], pts[k][1] - pts[k - 1][1]);
     const maxNodes = opts.maxNodes || 40000;
     let half = opts.halfWidth || Math.max(0.15 * len, 3 * (opts.spacing || 100));
@@ -287,14 +349,15 @@
     let x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity;
     for (const p of pts) { x0 = Math.min(x0, p[0]); x1 = Math.max(x1, p[0]); y0 = Math.min(y0, p[1]); y1 = Math.max(y1, p[1]); }
     x0 -= half; x1 += half; y0 -= half; y1 += half;
+    if (Math.max(Math.abs(x0), Math.abs(x1), Math.abs(y0), Math.abs(y1)) > 0.6 * R) return { ok: false, reason: 'The corridor reaches more than 0.6 radians from the middle of the route; plan it in shorter legs.' };
     const W0 = Math.ceil((x1 - x0) / h) + 1, H0 = Math.ceil((y1 - y0) / h) + 1;
     if (W0 * H0 > 4 * maxNodes + 100) h *= Math.sqrt((W0 * H0) / (4 * maxNodes));
     const w = Math.ceil((x1 - x0) / h) + 1, hh = Math.ceil((y1 - y0) / h) + 1, N2 = w * hh;
     const inside = new Uint8Array(N2), alt = new Float32Array(N2).fill(NaN);
     let nodes = 0;
     for (let j = 0; j < hh; j++) for (let i = 0; i < w; i++) if (segDist(x0 + i * h, y0 + j * h) <= half) { inside[j * w + i] = 1; nodes++; }
-    const lonOf = (i) => (x0 + i * h) / mLon, latOf = (j) => (y0 + j * h) / mLat;
-    const height = (u) => { let v = alt[u]; if (v !== v) { v = fn.height(latOf((u / w) | 0), lonOf(u % w)); alt[u] = v; } return v; };
+    const at = (u) => fromPlane(x0 + (u % w) * h, y0 + ((u / w) | 0) * h);
+    const height = (u) => { let v = alt[u]; if (v !== v) { const q = at(u); v = fn.height(q.lat, q.lon); alt[u] = v; } return v; };
     const nearest = (p) => { const i = Math.round((p[0] - x0) / h), j = Math.round((p[1] - y0) / h); return Math.max(0, Math.min(hh - 1, j)) * w + Math.max(0, Math.min(w - 1, i)); };
     const s = nearest(pts[0]), g = nearest(pts[pts.length - 1]);
     inside[s] = 1; inside[g] = 1;
@@ -328,7 +391,7 @@
     if (!isFinite(best[g])) return { ok: false, reason: 'No chain of moves inside the corridor joins the two points for a slope limit of ' + maxSlope + '° over ' + Math.round(h) + ' m.', spacing: h, nodes: nodes };
     const cells = []; for (let u = g; u !== -1; u = prev[u]) cells.push(u);
     cells.reverse();
-    const out = cells.map((u) => ({ lat: latOf((u / w) | 0), lon: lonOf(u % w), alt: height(u) }));
+    const out = cells.map((u) => { const q = at(u); return { lat: q.lat, lon: q.lon, alt: height(u) }; });
     let dist = 0, timeS = 0, climb = 0, descent = 0, top = 0;
     for (let k = 1; k < cells.length; k++) {
       const a = cells[k - 1], b = cells[k], di = (b % w) - (a % w), dj = ((b / w) | 0) - ((a / w) | 0), dm = h * (di && dj ? Math.SQRT2 : 1), dh = height(b) - height(a);
@@ -369,7 +432,7 @@
     return { cells: seen, count: count, areaKm2: area, share: area / (4 * Math.PI * Math.pow(f.body.radius / 1000, 2)) };
   }
 
-  const bodies = () => Land.bodies().filter((n) => { const b = Land.body(n); return b && b.hasHeight; });
+  const bodies = () => Land.bodies().filter((n) => { const b = Land.body(n); return b && b.hasSlope; });
 
   return { refine: refine, tipping: tipping, plan: plan, vehicle: vehicle, minSlope: minSlope, reachable: reachable, field: field, bodies: bodies, MODES: MODES };
 });

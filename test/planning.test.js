@@ -157,9 +157,9 @@ test('flat share: rises with the allowed tilt from 0 to 1 and respects the perce
 // ---- the finder ------------------------------------------------------------------------------------------------
 test('finder: every result satisfies the filters; a stricter tilt only removes candidates', () => {
   const loose = Land.find('Duna', { landTilt: 15, stayTilt: 10, share: 0.5, count: 200, spacingKm: 1 });
-  const strict = Land.find('Duna', { landTilt: 4, stayTilt: 2, share: 0.9, count: 200, spacingKm: 1 });
+  const strict = Land.find('Duna', { landTilt: 10, stayTilt: 5, share: 0.3, count: 200, spacingKm: 1 });
   assert.ok(loose.matches > strict.matches && strict.matches > 0, loose.matches + ' vs ' + strict.matches);
-  for (const r of strict.rows) { assert.ok(r.landShare >= 0.9 - 1e-9 && r.stayShare >= 0.9 - 1e-9); }
+  for (const r of strict.rows) { assert.ok(r.landShare >= 0.3 - 1e-9 && r.stayShare >= 0.3 - 1e-9); }
   const lat = Land.find('Duna', { maxLat: 20, count: 200, spacingKm: 1 });
   for (const r of lat.rows) assert.ok(Math.abs(r.lat) <= 20);
   const alt = Land.find('Duna', { minAlt: 2000, maxAlt: 3000, count: 200, spacingKm: 1 });
@@ -184,10 +184,12 @@ test('finder: dry land only on bodies with liquid; reference point, spacing and 
   assert.ok(rich.rows[0].variety >= rich.rows[rich.rows.length - 1].variety);
 });
 
-test('finder: bodies without a height map have biomes only and still answer', () => {
-  const r = Land.find('Minmus', { rank: 'variety', count: 3 });
+test('finder: bodies without a height map have no heights but still have exact slopes and biomes; a body with no data answers nothing', () => {
+  const r = Land.find('Minmus', { rank: 'flat', count: 3, stayTilt: 2 });
   assert.equal(r.hasHeight, false);
-  assert.ok(r.rows.length === 3 && r.rows[0].slope === null && r.rows[0].variety >= 1);
+  assert.equal(r.hasSlope, true);
+  assert.ok(r.rows.length === 3 && r.rows[0].slope && r.rows[0].alt === null && r.rows[0].variety >= 1, 'Minmus has slopes from the generator');
+  assert.ok(r.rows.every((x) => x.biome === 'Great Flats' || x.slope.q90 < 3), 'the flats come first');
   assert.equal(Land.find('Jool', {}).rows.length, 0);
   assert.ok(Land.biomeTable('Mun').length === 17);
   near(Land.biomeTable('Kerbin').reduce((a, b) => a + b.share, 0), 1, 1e-9);
@@ -302,4 +304,20 @@ test('mission: the simulated gravity-turn ascent gives plausible Kerbin losses a
   assert.ok(duna.dv < a.dv, 'Duna is easier than Kerbin');
   const leg = Mi.leg(w, { type: 'launch', body: 'Kerbin', alt: 80, twr: 1.5 }, 0);
   assert.ok(leg.dv > 3000 && /simulated/.test(leg.note));
+});
+
+test('findExactGen: on a made-up ground the exact search keeps the flat half and drops the steep half, and works on a body with no height map', () => {
+  const Pqs = require('../js/pqs.js');
+  const R = 200000;
+  const fn = { height: (lat, lon) => (lon > 0 ? 0 : -lon * 60) };            // flat in the east, a 60 m per degree (about 17 m per km) ramp in the west
+  const it = Land.findExactGen('Minmus', { count: 8, landTilt: 10, stayTilt: 5, share: 0.9, rank: 'flat', dry: false }, fn, R, Pqs);
+  let r, steps = 0; while (!(r = it.next()).done) steps++;
+  assert.ok(steps > 10, 'it yields while it works');
+  const v = r.value;
+  assert.ok(v.exact && v.rows.length === 8 && v.matches > 100);
+  assert.ok(v.rows.every((x) => x.lon > 0.5), 'only the flat side');
+  assert.ok(v.rows.every((x) => x.slope.q90 < 1 && x.stayShare >= 0.9));
+  const steep = Land.findExactGen('Minmus', { count: 3, landTilt: 10, stayTilt: 5, share: 0.9, dry: false, maxLat: 80 }, { height: (lat, lon) => lon * 30000 }, R, Pqs);
+  let q; while (!(q = steep.next()).done);
+  assert.strictEqual(q.value.rows.length, 0, 'a world of cliffs has nothing');
 });

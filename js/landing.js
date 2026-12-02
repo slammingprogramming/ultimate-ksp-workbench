@@ -41,9 +41,12 @@
       o.hMean = new Int16Array(raw.buffer.slice(raw.byteOffset, raw.byteOffset + raw.byteLength));
       o.relief = unb64(t.relief); o.s25 = unb64(t.s25); o.s50 = unb64(t.s50); o.s90 = unb64(t.s90);
       o.hMin = t.hMin; o.hMax = t.hMax;
-      const rn = Rough && Rough.bodies && Rough.bodies[name];       // slopes of the game's terrain noise inside each cell (js/rough-data.js)
-      if (rn) { o.n25 = unb64(rn.q25); o.n50 = unb64(rn.q50); o.n90 = unb64(rn.q90); o.noiseBaseline = Rough.baseline; }
     }
+    // js/rough-data.js: the slope over a short baseline inside each cell. Made from the exact generator (Rough.exact) it is the total slope of the ground and replaces the map's slopes;
+    // the older kind held only the slope of the terrain noise, to be added to the map's.
+    const rn = Rough && Rough.bodies && Rough.bodies[name];
+    if (rn) { o.n25 = unb64(rn.q25); o.n50 = unb64(rn.q50); o.n90 = unb64(rn.q90); o.noiseBaseline = Rough.baseline; o.exactSlope = !!Rough.exact; }
+    o.hasSlope = o.hasHeight || !!o.exactSlope;
     o.cellKm = [2 * Math.PI * o.radius / GW / 1000, Math.PI * o.radius / GH / 1000];     // east-west at the equator, north-south
     cache[name] = o;
     return o;
@@ -69,9 +72,12 @@
   }
 
   /** Slope percentiles of a cell in degrees, or null for a body with no height map. */
-  function slopes(b, i) { return b.hasHeight ? { q25: b.s25[i] * STEP, q50: b.s50[i] * STEP, q90: b.s90[i] * STEP } : null; }
+  function slopes(b, i) {
+    if (b.exactSlope) return { q25: b.n25[i] * Rough.step, q50: b.n50[i] * Rough.step, q90: b.n90[i] * Rough.step };
+    return b.hasHeight ? { q25: b.s25[i] * STEP, q50: b.s50[i] * STEP, q90: b.s90[i] * STEP } : null;
+  }
   /** Slope percentiles (degrees) of the game's terrain noise inside a cell, measured between points `b.noiseBaseline` metres apart, or null. */
-  function noiseSlopes(b, i) { return b.n50 ? { q25: b.n25[i] * Rough.step, q50: b.n50[i] * Rough.step, q90: b.n90[i] * Rough.step } : null; }
+  function noiseSlopes(b, i) { return b.n50 && !b.exactSlope ? { q25: b.n25[i] * Rough.step, q50: b.n50[i] * Rough.step, q90: b.n90[i] * Rough.step } : null; }
   /** The slope (degrees) at a share p (0..1) of a cell's ground, from its three percentiles. */
   function slopeAt(s, p) {
     const pts = [[0, 0], [s.q25, 0.25], [s.q50, 0.5], [s.q90, 0.9], [Math.max(s.q90 * 2, s.q90 + 20), 1]];
@@ -103,6 +109,40 @@
     return share;
   }
 
+  /** The biomes (main and second) of every cell within o.varietyKm of a cell: a Set of biome indices. */
+  function varietyOf(name, b, cx, cy, pos, o) {
+    const reach = Math.ceil(o.varietyKm / Math.max(1, b.cellKm[1]));
+    const stride = Math.max(1, Math.round(reach / 8));              // look at every few cells when the radius spans many
+    const seen = new Set();
+    const rx = Math.ceil(reach / Math.max(0.05, Math.cos(pos.lat * Math.PI / 180)));
+    for (let dy = -reach; dy <= reach; dy += stride) {
+      const yy = cy + dy; if (yy < 0 || yy >= GH) continue;
+      for (let dx = -Math.min(rx, GW / 2); dx <= Math.min(rx, GW / 2); dx += stride) {
+        const j = yy * GW + ((cx + dx + GW) % GW);
+        if (distanceKm(name, pos, cellPos((cx + dx + GW) % GW, yy)) <= o.varietyKm) { seen.add(b.bio[j]); if (b.bio2[j] !== b.bio[j]) seen.add(b.bio2[j]); }
+      }
+    }
+    return seen;
+  }
+  /** Sort the candidate rows by the chosen rank and keep the best of each neighbourhood. */
+  function finish(name, b, o, rows, extra) {
+    const spacing = o.spacingKm || Math.max(b.cellKm[0], b.cellKm[1]) * 2;
+    const key = {
+      flat: (r) => (r.stayShare === null ? 0 : -(r.stayShare * 2 + r.landShare + (r.slope ? -r.slope.q50 / 90 : 0))),
+      variety: (r) => -r.variety * 10 - (r.stayShare || 0),
+      close: (r) => (r.distanceKm === null ? 0 : r.distanceKm),
+      low: (r) => (r.alt === null ? 0 : r.alt),
+      high: (r) => (r.alt === null ? 0 : -r.alt),
+    }[o.rank] || ((r) => 0);
+    rows.sort((a, c) => key(a) - key(c) || (c.variety - a.variety));
+    const out = [];
+    for (const r of rows) {
+      if (out.every((q) => distanceKm(name, q, r) >= spacing)) out.push(r);
+      if (out.length >= o.count) break;
+    }
+    return Object.assign({ rows: out, matches: rows.length, cells: rows.map((r) => r.cy * GW + r.cx), cellKm: b.cellKm, hasHeight: b.hasHeight, hasSlope: b.hasSlope }, extra || {});
+  }
+
   /** Candidate landing sites.
    *  opt: { landTilt: max tilt for touching down (deg), stayTilt: max tilt to stay parked on (deg), share: how much of the cell must
    *  be within those tilts (0..1), minLat, maxLat (degrees, of the absolute latitude), minAlt, maxAlt (m, map height), dry: leave out
@@ -116,9 +156,6 @@
     const o = Object.assign({ landTilt: 10, stayTilt: 5, share: 0.5, minLat: 0, maxLat: 90, dry: true, biomes: [], avoid: [], varietyKm: 100, count: 20, spacingKm: 0, rank: 'flat' }, opt);
     const allow = new Set(o.biomes.map((x) => b.biomes.indexOf(x)).filter((x) => x >= 0));
     const deny = new Set(o.avoid.map((x) => b.biomes.indexOf(x)).filter((x) => x >= 0));
-    const spacing = o.spacingKm || Math.max(b.cellKm[0], b.cellKm[1]) * 2;
-    const reach = Math.ceil(o.varietyKm / Math.max(1, b.cellKm[1]));
-    const stride = Math.max(1, Math.round(reach / 8));              // look at every few cells when the radius spans many
     const ocean = OCEAN.indexOf(name) >= 0;
     const rows = [];
     for (let cy = 0; cy < GH; cy++) for (let cx = 0; cx < GW; cx++) {
@@ -139,36 +176,69 @@
       if (sl && (land < o.share || stay < o.share)) continue;
       let dist = null;
       if (o.near) { dist = distanceKm(name, pos, o.near); if (dist > o.near.km) continue; }
-      // biomes within reach: the main and second biome of every cell nearby
-      const seen = new Set();
-      const rx = Math.ceil(reach / Math.max(0.05, Math.cos(pos.lat * Math.PI / 180)));
-      for (let dy = -reach; dy <= reach; dy += stride) {
-        const yy = cy + dy; if (yy < 0 || yy >= GH) continue;
-        for (let dx = -Math.min(rx, GW / 2); dx <= Math.min(rx, GW / 2); dx += stride) {
-          const j = yy * GW + ((cx + dx + GW) % GW);
-          if (distanceKm(name, pos, cellPos((cx + dx + GW) % GW, yy)) <= o.varietyKm) { seen.add(b.bio[j]); if (b.bio2[j] !== b.bio[j]) seen.add(b.bio2[j]); }
-        }
-      }
+      const seen = varietyOf(name, b, cx, cy, pos, o);
       rows.push({
         cx: cx, cy: cy, lat: pos.lat, lon: pos.lon, biome: b.biomes[bi], second: b.biomes[b.bio2[i]], alt: alt, relief: b.hasHeight ? b.relief[i] * 32 : null,
         slope: sl, landShare: land, stayShare: stay, variety: seen.size, nearby: [...seen].map((k) => b.biomes[k]), distanceKm: dist,
       });
     }
-    const key = {
-      flat: (r) => (r.stayShare === null ? 0 : -(r.stayShare * 2 + r.landShare + (r.slope ? -r.slope.q50 / 90 : 0))),
-      variety: (r) => -r.variety * 10 - (r.stayShare || 0),
-      close: (r) => (r.distanceKm === null ? 0 : r.distanceKm),
-      low: (r) => (r.alt === null ? 0 : r.alt),
-      high: (r) => (r.alt === null ? 0 : -r.alt),
-    }[o.rank] || ((r) => 0);
-    rows.sort((a, c) => key(a) - key(c) || (c.variety - a.variety));
-    // keep the best of each neighbourhood
-    const out = [];
-    for (const r of rows) {
-      if (out.every((q) => distanceKm(name, q, r) >= spacing)) out.push(r);
-      if (out.length >= o.count) break;
+    return finish(name, b, o, rows);
+  }
+
+  /**
+   * The same search on the exact ground. fn = the body's height function and P = KSPPqs (js/pqs.js), R = the body's radius in metres. opt is the same as for find, plus
+   * baseline (m; the stretch of ground a slope is measured over, about the width of the vessel; 10). Every cell that passes the filters that are not about slope is
+   * sampled first on 3 x 3 points, the promising ones on 8 x 8, and the shares of the ground within the landing and staying tilts are counted on those points.
+   * A generator: it yields { done, total, stage } now and then (so a page can stay alive) and returns what find returns, with slope percentiles and heights of the
+   * exact ground and exact: true. It needs no height map, so it also works for bodies that have none (Minmus, Ike, Gilly, Bop, Pol).
+   */
+  function* findExactGen(name, opt, fn, R, P) {
+    opt = opt || {};
+    const b = body(name);
+    if (!b) return { error: 'No terrain data for ' + name, rows: [] };
+    const o = Object.assign({ landTilt: 10, stayTilt: 5, share: 0.5, minLat: 0, maxLat: 90, dry: true, biomes: [], avoid: [], varietyKm: 100, count: 20, spacingKm: 0, rank: 'flat', baseline: 10 }, opt);
+    const allow = new Set(o.biomes.map((x) => b.biomes.indexOf(x)).filter((x) => x >= 0));
+    const deny = new Set(o.avoid.map((x) => b.biomes.indexOf(x)).filter((x) => x >= 0));
+    const ocean = OCEAN.indexOf(name) >= 0, cells = [];
+    for (let cy = 0; cy < GH; cy++) for (let cx = 0; cx < GW; cx++) {
+      const pos = cellPos(cx, cy), bi = b.bio[cy * GW + cx];
+      if (Math.abs(pos.lat) < o.minLat || Math.abs(pos.lat) > o.maxLat) continue;
+      if ((allow.size && !allow.has(bi)) || deny.has(bi)) continue;
+      let dist = null;
+      if (o.near) { dist = distanceKm(name, pos, o.near); if (dist > o.near.km) continue; }
+      cells.push({ cx: cx, cy: cy, pos: pos, bi: bi, dist: dist });
     }
-    return { rows: out, matches: rows.length, cells: rows.map((r) => r.cy * GW + r.cx), cellKm: b.cellKm, hasHeight: b.hasHeight };
+    const halfN = Math.PI * R / GH / 2;
+    const sample = (c, n) => {
+      const halfE = Math.PI * R * Math.max(0.02, Math.cos(c.pos.lat * Math.PI / 180)) / GW, out = [], hs = [];
+      for (let a = 0; a < n; a++) for (let k = 0; k < n; k++) {
+        const q = P.offset(R, c.pos.lat, c.pos.lon, ((k + 0.5) / n - 0.5) * 2 * halfE, ((a + 0.5) / n - 0.5) * 2 * halfN);
+        out.push(P.slopeAt(fn, R, q.lat, q.lon, o.baseline)); hs.push(fn.height(q.lat, q.lon));
+      }
+      return { slopes: out, heights: hs };
+    };
+    const shareOf = (arr, lim) => arr.filter((v) => v <= lim).length / arr.length;
+    const total = cells.length;
+    const keep = [];
+    for (let i = 0; i < cells.length; i++) {                      // stage one: three by three points
+      const c = cells[i], t = sample(c, 3);
+      const mean = t.heights.reduce((x, y) => x + y, 0) / t.heights.length;
+      if (!(o.dry && ocean && mean <= 0) && !(o.minAlt !== undefined && mean < o.minAlt) && !(o.maxAlt !== undefined && mean > o.maxAlt) &&
+        shareOf(t.slopes, o.landTilt) >= o.share * 0.5 && shareOf(t.slopes, o.stayTilt) >= o.share * 0.5) keep.push(c);
+      if (i % 60 === 0) yield { done: i, total: total, stage: 1 };
+    }
+    const rows = [];
+    for (let i = 0; i < keep.length; i++) {                       // stage two: eight by eight
+      const c = keep[i], t = sample(c, 8), sorted = t.slopes.slice().sort((x, y) => x - y), q = (p) => sorted[Math.min(sorted.length - 1, Math.floor(p * sorted.length))];
+      const land = shareOf(t.slopes, o.landTilt), stay = shareOf(t.slopes, o.stayTilt);
+      if (land < o.share || stay < o.share) continue;
+      const alt = t.heights.reduce((x, y) => x + y, 0) / t.heights.length;
+      const seen = varietyOf(name, b, c.cx, c.cy, c.pos, o);
+      rows.push({ cx: c.cx, cy: c.cy, lat: c.pos.lat, lon: c.pos.lon, biome: b.biomes[c.bi], second: b.biomes[b.bio2[c.cy * GW + c.cx]], alt: alt, relief: Math.max(...t.heights) - Math.min(...t.heights),
+        slope: { q25: q(0.25), q50: q(0.5), q90: q(0.9) }, landShare: land, stayShare: stay, variety: seen.size, nearby: [...seen].map((k) => b.biomes[k]), distanceKm: c.dist, exact: true });
+      if (i % 10 === 0) yield { done: i, total: keep.length, stage: 2 };
+    }
+    return finish(name, b, o, rows, { exact: true, baseline: o.baseline, sampled: total });
   }
 
   /** Biomes of a body with the share of the surface each covers (by its main biome per cell). */
@@ -194,6 +264,6 @@
 
   return {
     GW: GW, GH: GH, OCEAN: OCEAN, bodies: bodies, has: has, body: body, cellPos: cellPos, cellAt: cellAt, distanceKm: distanceKm,
-    slopes: slopes, flatShare: flatShare, noiseSlopes: noiseSlopes, combinedShare: combinedShare, find: find, biomeTable: biomeTable, biomeAt: biomeAt, biomeCount: biomeCount,
+    slopes: slopes, flatShare: flatShare, noiseSlopes: noiseSlopes, combinedShare: combinedShare, find: find, findExactGen: findExactGen, biomeTable: biomeTable, biomeAt: biomeAt, biomeCount: biomeCount,
   };
 });
