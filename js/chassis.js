@@ -14,9 +14,9 @@
  * Everything else (tyre forces beyond the friction peak the part file gives, the wheel's own mass, tipping dynamics) is simplified: see the notes in each function.
  */
 (function (root, factory) {
-  if (typeof module === 'object' && module.exports) module.exports = factory(require('./rover.js'), require('./craft.js'));
-  else root.KSPChassis = factory(root.KSPRover, root.KSPCraft);
-})(typeof self !== 'undefined' ? self : this, function (Rover, Craft) {
+  if (typeof module === 'object' && module.exports) module.exports = factory(require('./rover.js'), require('./craft.js'), require('./optimize.js'));
+  else root.KSPChassis = factory(root.KSPRover, root.KSPCraft, root.KSPOptimize);
+})(typeof self !== 'undefined' ? self : this, function (Rover, Craft, Opt) {
   'use strict';
 
   const G0 = 9.80665, DEG = Math.PI / 180;
@@ -168,5 +168,76 @@
     return out;
   }
 
-  return { analyse: analyse, suspension: suspension, bump: bump, touchdown: touchdown, steerLimit: steerLimit, brakeForce: brakeForce };
+
+  // ---- best settings --------------------------------------------------------------------------------------------------------------
+  /** Slider ranges of the game (read with the field attributes of the part modules). */
+  const SLIDERS = {
+    spring: { lo: 0.05, hi: 3, step: 0.05, name: 'spring', label: 'Spring strength' },
+    damper: { lo: 0.05, hi: 2, step: 0.05, name: 'damper', label: 'Damper strength' },
+    brake: { lo: 0, hi: 200, step: 5, name: 'brake', label: 'Brake strength %' },
+  };
+
+  /**
+   * The slider settings that suit a use, worked out from an `analyse` result `an`. Each part is only given when the craft has what it needs.
+   *   sc: bumpH (m, 0.3), bumpV (m/s, 5): the step the ride is tuned for; sink (m/s), lift (0..1): a touchdown (gear on a plane); brakeV (m/s), slope (deg downhill); turnV (m/s).
+   * Returns { ride, touchdown, brake, steer } where
+   *   ride: { spring, damper, accel (g, worst wheel), zeta, bottoms, was: the same for the sliders as saved, top: other good pairs },
+   *   touchdown: { spring, damper, peakForce (over the weight), bottoms }, brake: { slider, distance, decel, gripLimited, tipLimit, was },
+   *   steer: { angle (deg to set the steering limiter to), curveAngle (what the game's own curve allows at that speed), lateral (m/s2 at that angle), limitedBy }.
+   */
+  function optimize(an, sc) {
+    sc = sc || {};
+    const out = {};
+    const g = an.g, mass = an.mass, wheels = an.wheels.filter((w) => w.sus);
+    const sus = (w, sp, dp) => suspension(w.sus, w.load, g, mass, { springTweakAll: sp, damperTweakAll: dp });
+    const saved = (w) => w.susp;
+    if (wheels.length) {
+      const h = sc.bumpH === undefined ? 0.3 : sc.bumpH, v = sc.bumpV === undefined ? 5 : sc.bumpV;
+      const rate = (sp, dp) => {
+        let worst = 0, zeta = 9, bottoms = false, tops = false, sag = 0;
+        for (const w of wheels) {
+          const s = sp === null ? saved(w) : sus(w, sp, dp), b = bump(s, w.r, h, v, g);
+          worst = Math.max(worst, b.accel); zeta = Math.min(zeta, s.zeta); bottoms = bottoms || b.bottoms; tops = tops || b.topsOut; sag = Math.max(sag, s.sagShare);
+        }
+        return { accel: worst, zeta: zeta, bottoms: bottoms, tops: tops, sag: sag };
+      };
+      // a good ride: the least shock to the chassis, no bottoming out, the wheel stays down, the damping near critical for the sprung mass, the weight not sitting on the stops
+      const score = (r) => r.accel + (r.bottoms ? 100 : 0) + (r.tops ? 8 : 0) + Math.max(0, 0.35 - r.zeta) * 20 + Math.max(0, r.zeta - 1.2) * 2 + Math.max(0, r.sag - 0.6) * 30;
+      const res = Opt.search((x) => Object.assign({ score: score(rate(x.spring, x.damper)) }, {}), [SLIDERS.spring, SLIDERS.damper], { budget: 600, keep: 6 });
+      const was = rate(null);
+      if (res.best) { const r = rate(res.best.x.spring, res.best.x.damper); out.ride = { spring: res.best.x.spring, damper: res.best.x.damper, accel: r.accel, zeta: r.zeta, bottoms: r.bottoms, sag: r.sag, was: was, top: res.top.map((t) => ({ spring: t.x.spring, damper: t.x.damper, score: t.score })), bumpH: h, bumpV: v, evals: res.evals }; }
+      if (sc.sink !== undefined && sc.sink !== null) {
+        const lift = sc.lift === undefined ? 1 : sc.lift;
+        const td = (sp, dp) => { let force = 0, bottoms = false; for (const w of wheels) { const t = touchdown(sus(w, sp, dp), w.load, sc.sink, g, lift); force = Math.max(force, t.load); bottoms = bottoms || t.bottoms; } return { force: force, bottoms: bottoms }; };
+        const r2 = Opt.search((x) => { const t = td(x.spring, x.damper); return t.force + (t.bottoms ? 100 : 0); }, [SLIDERS.spring, SLIDERS.damper], { budget: 600, keep: 4 });
+        if (r2.best) { const t = td(r2.best.x.spring, r2.best.x.damper); out.touchdown = { spring: r2.best.x.spring, damper: r2.best.x.damper, force: t.force, bottoms: t.bottoms, sink: sc.sink }; }
+      }
+    }
+    if (an.hasBrakes) {
+      const v = sc.brakeV === undefined ? 10 : sc.brakeV, sl = sc.slope || 0;
+      // the craft tips over its front wheels when the stop is harder than g x (distance from the centre of mass to the front wheel) / (height of the centre of mass)
+      let tipLimit = null;
+      if (an.cgHeight && an.cgHeight > 0) {
+        const xs = an.wheels.map((w) => w.x), cmx = an.wheels.reduce((t, w) => t + w.x * w.load, 0) / Math.max(1e-9, an.wheels.reduce((t, w) => t + w.load, 0));
+        tipLimit = (g * Math.min(Math.max(...xs) - cmx, cmx - Math.min(...xs))) / an.cgHeight;
+      }
+      const res = Opt.search((x) => { const b = an.braking(v, sl, x.brake); return b.distance + (tipLimit !== null && b.decel > tipLimit ? 1000 * (b.decel - tipLimit) : 0) + x.brake * 1e-6; }, [SLIDERS.brake], { keep: 4 });
+      if (res.best) {
+        const b = an.braking(v, sl, res.best.x.brake), w0 = an.braking(v, sl);
+        out.brake = { slider: res.best.x.brake, distance: b.distance, decel: b.decel, time: b.time, gripLimited: b.gripLimited, tipLimit: tipLimit, tips: tipLimit !== null && b.decel > tipLimit, was: { distance: w0.distance, decel: w0.decel, gripLimited: w0.gripLimited }, v: v, slope: sl };
+      }
+    }
+    if (an.turn) {
+      const v = sc.turnV === undefined ? 5 : sc.turnV, L = an.wheelbase, aLim = an.turnLimit;
+      const st = an.wheels.find((w) => w.steer);
+      const range = st ? st.steer.range || 30 : 30;
+      const byGrip = (Math.atan((L * aLim) / Math.max(v * v, 1e-6)) / DEG);
+      const curve = st ? steerLimit(st.steer, v) : range;
+      const angle = Math.max(0.05, Math.min(range, byGrip, curve));
+      out.steer = { angle: Math.round(angle * 100) / 100, byGrip: byGrip, curveAngle: curve, range: range, radius: L / Math.tan(angle * DEG), lateral: (v * v) / (L / Math.tan(angle * DEG)), limitedBy: angle >= range - 1e-9 ? 'the steering range' : angle >= curve - 1e-9 ? 'the game\'s own speed curve' : 'grip and roll-over', v: v, aLim: aLim };
+    }
+    return out;
+  }
+
+  return { optimize: optimize, SLIDERS: SLIDERS, analyse: analyse, suspension: suspension, bump: bump, touchdown: touchdown, steerLimit: steerLimit, brakeForce: brakeForce };
 });

@@ -157,6 +157,22 @@
         h('p', { class: sweep.good.length ? '' : 'hint', text: sweep.good.length
           ? 'Magnet strengths (the "Docking Acquire Force" slider on the port, 0 to 200%) that capture in this state: ' + (sweep.good.length > 6 ? sweep.good[0] + '% to ' + sweep.good[sweep.good.length - 1] + '%' : sweep.good.join('%, ') + '%') + '; the gentlest capture (' + sweep.best.speed.toFixed(2) + ' m/s) is at ' + sweep.best.tweak + '%.'
           : 'No setting of the magnet slider (5 to 200%) captures in this state: line the ports up better or close more slowly.' }),
+        (function () {
+          const box = h('div', {}), st = h('div', { class: 'status' });
+          return h('div', {}, h('button', { class: 'btn', type: 'button', onclick: () => {
+            st.className = 'status'; st.textContent = 'Searching the magnet strengths and closing speeds…'; box.replaceChildren(h('span'));
+            setTimeout(() => {
+              try {
+                const o = Dk.optimize(a, vA, vB, { lateral: D.lateral, angle: D.angle });
+                st.textContent = '';
+                if (!o.best) { st.className = 'status bad'; st.textContent = 'Nothing captures for the errors you gave: line the ports up better.'; return; }
+                st.className = o.best.share >= 0.99 ? 'status ok' : 'status';
+                box.replaceChildren(h('p', { text: 'Best: magnets at ' + o.best.tweak + '% and a closing speed of ' + o.best.closing.toFixed(2) + ' m/s capture ' + Math.round(o.best.share * 100) + '% of the ' + o.errors + ' error cases (offsets of ±' + D.lateral + ' m and ±' + D.angle + '° and both together) in ' + o.best.time.toFixed(1) + ' s on average.' }),
+                  table(['Closing speed', 'Best magnet strength', 'Captures', 'Average time'], o.bySpeed.map((r) => ({ cells: [r.closing + ' m/s', r.tweak + '%', Math.round(r.share * 100) + '%', isFinite(r.time) ? r.time.toFixed(1) + ' s' : '–'] }))));
+              } catch (err) { st.className = 'status bad'; st.textContent = 'The search failed: ' + err.message; }
+            }, 30);
+          } }, 'Find the best magnet strength and closing speed'), st, box);
+        })(),
         table(['Closing speed', 'Result', 'Relative speed there', 'Angle there'], speeds),
         h('p', { class: 'hint', text: 'Mass ' + vA.mass.toFixed(1) + ' t, inertia ' + vA.inertia.toFixed(1) + ' t m² and port lever ' + vA.arm.toFixed(1) + ' m (chaser); ' + vB.mass.toFixed(1) + ' t, ' + vB.inertia.toFixed(1) + ' t m², ' + vB.arm.toFixed(1) + ' m (target)' + (vA.fromCraft && vB.fromCraft ? ', from the crafts' : '; pick crafts above for the real inertia and lever (without them: lever ' + D.lever + ' m, radius of spread ' + D.spread + ' m)') +
           '. The port\'s own slider scales the force and the torque of the magnets (acquireForceTweak, shown in the game as "Docking Acquire Force", 0 to 200% in steps of 5, saved with the craft); turn it down for light vessels. Planar, the magnets only: no RCS, no solid faces, and the game\'s own rigid-body physics (part joints) is not simulated. Not compared with a docking in the game.' })));

@@ -18,9 +18,9 @@
  * that is not in its files (an intake's facing, an engine's thrust direction, a blade's pitch axis) the module states the assumption it made.
  */
 (function (root, factory) {
-  if (typeof module === 'object' && module.exports) module.exports = factory(require('./flight-data.js'), require('./career-data.js'), require('./reentry.js'), require('./data.js'));
-  else root.KSPAero = factory(root.KSPFlightData, root.KSPCareerData, root.KSPReentry, root.KSPData);
-})(typeof self !== 'undefined' ? self : this, function (FD, CD, Re, Data) {
+  if (typeof module === 'object' && module.exports) module.exports = factory(require('./flight-data.js'), require('./career-data.js'), require('./reentry.js'), require('./data.js'), require('./optimize.js'));
+  else root.KSPAero = factory(root.KSPFlightData, root.KSPCareerData, root.KSPReentry, root.KSPData, root.KSPOptimize);
+})(typeof self !== 'undefined' ? self : this, function (FD, CD, Re, Data, Opt) {
   'use strict';
 
   const G0 = 9.80665, GAS = 8.31447, RHO0 = 1.225;
@@ -991,24 +991,51 @@
     return { range: x, time: t, fuelUsed: burned };
   }
 
-  /** Ground roll to lift-off with the engines at full throttle, wheels rolling with friction coefficient mu, the nose held at `pitch` degrees. Lift-off when lift
-   *  (plus the engines' upward share) reaches the weight. Returns { distance, time, vRotate } (m, s, m/s) or null if the craft never gets there. */
+  /** Ground roll to lift-off with the engines at full throttle, wheels rolling with friction coefficient mu. The craft rolls with its nose at `groundPitch` degrees (0: the wheels hold it
+   *  level) until the speed reaches `rotate` (m/s; by default the speed at which the lift at `pitch` would carry the weight), then the pilot raises the nose to `pitch` at `rate` degrees
+   *  per second (4) and the craft leaves the ground when lift (plus the engines' upward share) reaches the weight. opts: fuel, alt, mu, pitch (8), groundPitch (0), rotate, rate, tail
+   *  (the highest pitch the tail clears, deg; only reported). Returns { distance, time, vRotate (speed at lift-off), vR (speed the nose was raised), alpha, rotateTime } or null if the craft never gets there. */
   function takeoff(model, body, opts) {
     opts = opts || {};
-    const mu = opts.mu === undefined ? 0.03 : opts.mu, pitch = opts.pitch === undefined ? 8 : opts.pitch;
+    const mu = opts.mu === undefined ? 0.03 : opts.mu, pitch = opts.pitch === undefined ? 8 : opts.pitch, ground = opts.groundPitch === undefined ? 0 : opts.groundPitch, rate = opts.rate || 4;
     const mp = ready(model, opts.fuel === undefined ? model.fuel : opts.fuel);
     const a = env(body, opts.alt || 70), W = mp.mass * a.g;
-    let V = 0, x = 0, t = 0;
-    for (let i = 0; i < 4000; i++) {
-      const r = aero(model, a, Math.max(V, 0.1), pitch, 0, mp.cm), tt = thrust(model, a, Math.max(V, 0.1), 1, pitch);
-      const lift = r.L + dot(tt.F, r.lhat);
-      if (lift >= W) return { distance: x, time: t, vRotate: V, alpha: pitch };
-      const accel = (dot(tt.F, r.vhat) - r.D - mu * Math.max(0, W - lift)) / mp.mass;
+    const liftAt = (V, al) => { const r = aero(model, a, Math.max(V, 0.1), al, 0, mp.cm), tt = thrust(model, a, Math.max(V, 0.1), 1, al); return { r: r, tt: tt, lift: r.L + dot(tt.F, r.lhat) }; };
+    // the speed the lift at the take-off pitch carries the weight: the default rotation speed
+    let vR = opts.rotate;
+    if (vR === undefined) {
+      vR = null;
+      for (let V = 5; V <= 400; V *= 1.03) if (liftAt(V, pitch).lift >= W) { vR = V; break; }
+      if (vR === null) return null;
+    }
+    let V = 0, x = 0, t = 0, al = ground, rotating = false, tr = 0;
+    for (let i = 0; i < 8000; i++) {
+      if (!rotating && V >= vR) rotating = true;
+      if (rotating) { al = Math.min(pitch, al + rate * 0.1); }
+      const st = liftAt(V, al);
+      if (st.lift >= W && (rotating || al >= pitch || ground >= pitch)) return { distance: x, time: t, vRotate: V, vR: vR, alpha: al, rotateTime: tr, tail: opts.tail };
+      const accel = (dot(st.tt.F, st.r.vhat) - st.r.D - mu * Math.max(0, W - st.lift)) / mp.mass;
       if (accel <= 0.01 && V > 1) return null;
-      const dt = Math.min(0.5, 1 / Math.max(accel, 0.5));
-      V += accel * dt; x += V * dt; t += dt;
+      const dt = rotating ? 0.1 : Math.min(0.5, 1 / Math.max(accel, 0.5));
+      V += accel * dt; x += V * dt; t += dt; if (rotating) tr += dt;
     }
     return null;
+  }
+
+  /**
+   * The take-off settings that give the shortest ground run: the pitch the nose is raised to (up to `maxPitch`, 20 by default: the tail strike angle depends on the craft's geometry, so
+   * set it) and the speed it is raised at (from 0.6 to 1.6 times the speed that lift carries the weight at that pitch). Returns { best: { pitch, rotate, distance, time, vRotate }, rows,
+   * saved (the run with opts.pitch and the default rotation speed), evals }. opts as `takeoff`.
+   */
+  function bestTakeoff(model, body, opts) {
+    opts = opts || {};
+    const maxPitch = opts.maxPitch === undefined ? 20 : opts.maxPitch;
+    const base = takeoff(model, body, Object.assign({}, opts, { pitch: Math.min(maxPitch, opts.pitch === undefined ? 8 : opts.pitch) }));
+    if (!base) return { best: null, rows: [], saved: null };
+    const res = Opt.search((x) => { const r = takeoff(model, body, Object.assign({}, opts, { pitch: x.pitch, rotate: x.rotate })); return r ? { score: r.distance + r.time * 0.01, r: r } : { score: Infinity }; },
+      [{ name: 'pitch', lo: 2, hi: Math.max(3, maxPitch), step: 1 }, { name: 'rotate', lo: Math.max(5, Math.round(base.vR * 0.6)), hi: Math.round(base.vR * 1.6) + 1, step: 1 }], { budget: 150, keep: 6, maxEval: 400 });
+    const rows = res.top.map((t) => ({ pitch: t.x.pitch, rotate: t.x.rotate, distance: t.info.r.distance, time: t.info.r.time, vRotate: t.info.r.vRotate }));
+    return { best: rows[0] || null, rows: rows, saved: base, evals: res.evals };
   }
 
   /** Static pitch stability at an altitude and speed. The neutral point is where the aerodynamic forces' change with angle of attack acts: ahead of the centre of mass
@@ -1078,5 +1105,5 @@
     return { rows: rows, bestRange: best((r) => r.range && r.range.perUnit, 1), bestEndurance: best((r) => r.endurance && r.endurance.flow, -1), fastest: best((r) => r.vmax, 1) };
   }
 
-  return { stability: stability, speeds: speeds, cruiseAltitudes: cruiseAltitudes, dynamics: dynamics, eigen: eigen, turn: turn, rotorControl: rotorControl, chuteSpeed: chuteSpeed, inertia: inertia, authority: authority, lateral: lateral, rotorLevel: rotorLevel, rotorEnvelope: rotorEnvelope, rotorRun: rotorRun, capOf: capOf, ready: ready, hover: hover, level: level, climb: climb, envelope: envelope, cruise: cruise, takeoff: takeoff, bladePitch: bladePitch, moment: moment, G0: G0, curve: curve, env: env, build: build, aero: aero, thrust: thrust, rotorThrust: rotorThrust, pitchSigns: pitchSigns, orientation: orientation, massProps: massProps, rot: rot, dot: dot, add: add, sub: sub, mul: mul, cross: cross, unit: unit, OXYGEN: OXYGEN };
+  return { stability: stability, speeds: speeds, cruiseAltitudes: cruiseAltitudes, dynamics: dynamics, eigen: eigen, turn: turn, rotorControl: rotorControl, chuteSpeed: chuteSpeed, inertia: inertia, authority: authority, lateral: lateral, rotorLevel: rotorLevel, rotorEnvelope: rotorEnvelope, rotorRun: rotorRun, capOf: capOf, ready: ready, hover: hover, level: level, climb: climb, envelope: envelope, cruise: cruise, takeoff: takeoff, bestTakeoff: bestTakeoff, bladePitch: bladePitch, moment: moment, G0: G0, curve: curve, env: env, build: build, aero: aero, thrust: thrust, rotorThrust: rotorThrust, pitchSigns: pitchSigns, orientation: orientation, massProps: massProps, rot: rot, dot: dot, add: add, sub: sub, mul: mul, cross: cross, unit: unit, OXYGEN: OXYGEN };
 });

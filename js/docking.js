@@ -13,9 +13,9 @@
  * Assumed (not read): the face of a port points along its part's +Y (the `top` attachment node of every stock port); the mass of each vessel is the sum of its parts.
  */
 (function (root, factory) {
-  if (typeof module === 'object' && module.exports) module.exports = factory(require('./flight-data.js'));
-  else root.KSPDocking = factory(root.KSPFlightData);
-})(typeof self !== 'undefined' ? self : this, function (FD) {
+  if (typeof module === 'object' && module.exports) module.exports = factory(require('./flight-data.js'), require('./optimize.js'));
+  else root.KSPDocking = factory(root.KSPFlightData, root.KSPOptimize);
+})(typeof self !== 'undefined' ? self : this, function (FD, Opt) {
   'use strict';
 
   const NEG = -3.4028235e38;
@@ -146,7 +146,9 @@
    * square), closing (m/s towards each other), spinA, spinB (deg/s), tweak (magnet strength %, the game's slider goes 0..200), dt, tmax.
    * The run ends when the capture test passes (nodes inside the capture range, facing dot above the limit and, for ports on different vessels, relative speed at most the limit),
    * when the nodes leave the reach of the magnets again, or after tmax. Returns { captured, reason, time, dist, angle (deg at the end), speed, minDist, path }.
-   * Not modelled: the solid contact of the two port faces (the vessels pass through each other here), your own RCS and any hold of attitude.
+   * The port faces are flat discs of the port's size (radius 0.31, 0.63 or 1.25 m for size0, 1 and 2: this tool's assumption from the attach node sizes, the collider meshes were not read):
+   * when the node of one port passes the face plane of the other inside the discs, the two bump with a restitution of opts.restitution (0.25, an assumption) along the port axis
+   * (opts.faces = false lets the vessels pass through each other as before). Not modelled: your own RCS, any hold of attitude, rims catching on a tilt, friction between the faces.
    */
   function simulate(a, vA, vB, opts) {
     opts = opts || {};
@@ -162,8 +164,9 @@
     const uA0 = f(thA), uB0 = f(thB);
     const pa0 = [A[0] + armA * uA0[0], A[1] + armA * uA0[1]];
     B[0] = pa0[0] + x0 - armB * uB0[0]; B[1] = pa0[1] + lat - armB * uB0[1]; B[2] = -(opts.closing === undefined ? 0.1 : opts.closing);
-    let t = 0, minD = Infinity, i = 0, atMin = { speed: 0, angle: 0 };
+    let t = 0, minD = Infinity, i = 0, atMin = { speed: 0, angle: 0 }, bounces = 0;
     const path = [];
+    const faceR = opts.radius || (sp.type === 'size0' ? 0.3125 : sp.type === 'size2' ? 1.25 : 0.625), rest = opts.restitution === undefined ? 0.25 : opts.restitution, faces = opts.faces !== false;
     while (t < tmax) {
       const uA = f(thA), uB = f(thB);
       const pa = [A[0] + armA * uA[0], A[1] + armA * uA[1]], pb = [B[0] + armB * uB[0], B[1] + armB * uB[1]];
@@ -175,12 +178,21 @@
       if (d < minD) { minD = d; atMin = { speed: rel, angle: angDeg }; }
       if (i % 50 === 0 && path.length < 600) path.push([t, d, rel, angDeg]);
       if (d < sp.captureRange && dotF > sp.captureMinFwdDot && rel <= sp.captureMaxRvel) {
-        return { captured: true, time: t, dist: d, angle: angDeg, speed: rel, minDist: minD, path: path, reason: 'captures after ' + t.toFixed(1) + ' s at ' + rel.toFixed(2) + ' m/s and ' + angDeg.toFixed(1) + '° off square' };
+        return { captured: true, bounces: bounces, time: t, dist: d, angle: angDeg, speed: rel, minDist: minD, path: path, reason: (bounces ? 'bumps ' + bounces + ' time(s), then ' : '') + 'captures after ' + t.toFixed(1) + ' s at ' + rel.toFixed(2) + ' m/s and ' + angDeg.toFixed(1) + '° off square' };
       }
       if (d > R && t > 0.05 && (dx * (B[2] - A[2]) + dy * (B[3] - A[3])) > 0) {
-        return { captured: false, time: t, dist: d, angle: angDeg, speed: rel, minDist: minD, path: path,
+        return { captured: false, bounces: bounces, time: t, dist: d, angle: angDeg, speed: rel, minDist: minD, path: path,
           atMin: atMin, reason: minD < sp.captureRange ? 'comes within ' + (minD * 100).toFixed(1) + ' cm, but at ' + atMin.speed.toFixed(2) + ' m/s and ' + atMin.angle.toFixed(1) + '° off square there (outside the limits), and leaves the reach of the magnets'
             : 'closes to ' + (minD * 100).toFixed(0) + ' cm only, not the ' + (sp.captureRange * 100).toFixed(0) + ' cm of capture, and leaves the reach of the magnets' };
+      }
+      if (faces) {
+        const sAx = dx * uA[0] + dy * uA[1], lat2 = -dx * uA[1] + dy * uA[0];
+        const vN = (vb[0] - va[0]) * uA[0] + (vb[1] - va[1]) * uA[1];
+        if (sAx < 0 && sAx > -0.5 && Math.abs(lat2) < 2 * faceR && vN < 0 && t > 0.01) {
+          const J = (-(1 + rest) * vN) / (1 / mA + 1 / mB);
+          A[2] -= (J / mA) * uA[0]; A[3] -= (J / mA) * uA[1]; B[2] += (J / mB) * uA[0]; B[3] += (J / mB) * uA[1];
+          bounces++;
+        }
       }
       if (d <= R) {
         // force on A toward B's node, equal and opposite on B, each applied at its port; the torque turns each port to face the other
@@ -196,7 +208,7 @@
       }
       A[0] += A[2] * dt; A[1] += A[3] * dt; B[0] += B[2] * dt; B[1] += B[3] * dt; thA += wA * dt; thB += wB * dt; t += dt; i++;
     }
-    return { captured: false, time: t, dist: minD, angle: 0, speed: 0, minDist: minD, path: path, reason: 'does not capture within ' + tmax + ' s' };
+    return { captured: false, bounces: bounces, time: t, dist: minD, angle: 0, speed: 0, minDist: minD, path: path, reason: 'does not capture within ' + tmax + ' s' };
   }
 
   /** The magnet strengths (the game's slider, 0..200 % in steps of 5) that capture in the given state: { good: [...], best } (best = the capture with the lowest relative speed). */
@@ -209,5 +221,26 @@
     return { good: good, best: best };
   }
 
-  return { spec: spec, ports: ports, compatible: compatible, pull: pull, turn: turn, contact: contact, tolerances: tolerances, approach: approach, body: body, simulate: simulate, tweakRange: tweakRange, DEFAULTS: DEFAULTS };
+
+  /**
+   * The magnet strength (the slider, 0 to 200 % in steps of 5) and the closing speed that capture most surely: every pair is flown against a spread of the errors a pilot makes
+   * (sideways offsets and angles about `lateral` and `angle`, both signs) and scored by how many of them capture, then by the time to capture. opts: lateral (m, 0.3), angle (deg, 5),
+   * speeds (list of closing speeds in m/s, default 0.05 to 0.6), plus whatever `simulate` takes (spinA ...). Returns { best: { tweak, closing, share, time }, rows (best first),
+   * bySpeed: the best strength at each speed, tweakOnly: the best strength at the closing speed in opts.closing (the pilot's own) }.
+   */
+  function optimize(a, vA, vB, opts) {
+    opts = opts || {};
+    const L = opts.lateral === undefined ? 0.3 : opts.lateral, An = opts.angle === undefined ? 5 : opts.angle;
+    const errs = [[0, 0], [L, 0], [-L, 0], [0, An], [0, -An], [L, An], [-L, -An]];
+    const speeds = opts.speeds || [0.05, 0.1, 0.15, 0.2, 0.3, 0.4, 0.6];
+    const base = Object.assign({}, opts); delete base.speeds;
+    const rate = (tw, v) => { let ok = 0, tsum = 0; for (const e of errs) { const r = simulate(a, vA, vB, Object.assign({}, base, { tweak: tw, closing: v, lateral: Math.abs(e[0]), angle: e[1] * (e[0] < 0 ? -1 : 1) })); if (r.captured) { ok++; tsum += r.time; } } return { share: ok / errs.length, time: ok ? tsum / ok : Infinity }; };
+    const res = Opt.search((x) => { const r = rate(x.tweak, x.closing); return { score: (1 - r.share) * 1000 + (isFinite(r.time) ? r.time : 500), share: r.share, time: r.time }; },
+      [{ name: 'tweak', lo: 0, hi: 200, step: 5 }, { name: 'closing', lo: speeds[0], hi: speeds[speeds.length - 1], step: 0.05 }], { budget: 150, keep: 8, maxEval: 400 });
+    const rows = res.top.map((t) => ({ tweak: t.x.tweak, closing: t.x.closing, share: t.info.share, time: t.info.time }));
+    const bySpeed = speeds.map((v) => { let best = null; for (let tw = 5; tw <= 200; tw += 15) { const r = rate(tw, v); if (!best || r.share > best.share || (r.share === best.share && r.time < best.time)) best = { tweak: tw, closing: v, share: r.share, time: r.time }; } return best; });
+    return { best: rows[0] || null, rows: rows, bySpeed: bySpeed, errors: errs.length, evals: res.evals };
+  }
+
+  return { optimize: optimize, spec: spec, ports: ports, compatible: compatible, pull: pull, turn: turn, contact: contact, tolerances: tolerances, approach: approach, body: body, simulate: simulate, tweakRange: tweakRange, DEFAULTS: DEFAULTS };
 });

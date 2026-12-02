@@ -16,9 +16,9 @@
  * here), connectedMassScale, aerodynamic loads on the moving parts, and the angular limits' soft springs.
  */
 (function (root, factory) {
-  if (typeof module === 'object' && module.exports) module.exports = factory(require('./flight-data.js'), require('./aero.js'));
-  else root.KSPRobotics = factory(root.KSPFlightData, root.KSPAero);
-})(typeof self !== 'undefined' ? self : this, function (FD, A) {
+  if (typeof module === 'object' && module.exports) module.exports = factory(require('./flight-data.js'), require('./aero.js'), require('./optimize.js'));
+  else root.KSPRobotics = factory(root.KSPFlightData, root.KSPAero, root.KSPOptimize);
+})(typeof self !== 'undefined' ? self : this, function (FD, A, Opt) {
   'use strict';
 
   const KIND = { hinge: 'Hinge', piston: 'Piston', rotation: 'Rotation servo' };
@@ -136,7 +136,7 @@
       const row = {
         i: i, id: p.name, kind: s.kind, label: KIND[s.kind], axis: axisName, axisCraft: axisW, motor: dr.T, motorFull: s.motor, load: load, loadWorst: loadWorst, unit: unit, peakAt: peakAt,
         margin: dr.T > 0 ? dr.T / Math.max(1e-9, load) : null, marginWorst: dr.T > 0 ? dr.T / Math.max(1e-9, loadWorst) : null, holds: load <= dr.T, holdsWorst: loadWorst <= dr.T,
-        movingMass: m, lever: perp, arm: arm, parts: seen.size, vmax: vmax, vmin: vmin, range: range, soft: soft, current: cur, drive: dr, inertia: inertia, gravityAt: gravityAt,
+        movingMass: m, lever: perp, arm: arm, parts: seen.size, vmax: vmax, vmin: vmin, vlimit: s.tv && s.tv.length > 1 ? s.tv[1] : vmax, range: range, soft: soft, current: cur, drive: dr, inertia: inertia, gravityAt: gravityAt,
         traverseTime: vmax > 0 ? range / vmax : null, ec: power, ecTooltip: s.base * s.motor * (dr.size) / (s.eff || 0.75), driveMass: s.perKN * s.motor, damping: dr.damping,
       };
       // a sweep end to end with the load, both ways
@@ -146,5 +146,36 @@
     return { ok: true, g: g, down: down, rows: rows };
   }
 
-  return { check: check, move: move, drive: drive, AXV: AXV };
+
+  /** The slider ranges of the game's servo modules (read with the field attributes): traverse velocity 1 to 180 (deg/s or m/s, within the part's own limits), motor limit 0 to 100 %, damping 0 to 200 %. */
+  const SLIDERS = { limit: { name: 'limit', lo: 5, hi: 100, step: 5, label: 'Motor limit %' }, damping: { name: 'damping', lo: 0, hi: 200, step: 10, label: 'Damping %' } };
+
+  /**
+   * The servo settings that do a move best. row: one row of `check`; from, to in the row's unit. opts: objective 'fast' (least time, default) or 'frugal' (the weakest motor that still
+   * makes `maxTime` s), maxOvershoot (deg, or m for a piston: 1 deg / 1 cm), tol (how close the load must come: 1 deg / 1 cm), maxTime (s, 10).
+   * Searches the traverse velocity, the motor limit and the damping; a setting that stalls, sags beyond `tol` or overshoots is not allowed. Returns { best: { rate, limit, damping,
+   * time, overshoot, sag, ok }, saved (the same for the settings in the craft), rows }.
+   */
+  function optimize(row, from, to, opts) {
+    opts = opts || {};
+    const linear = row.kind === 'piston';
+    const maxOver = opts.maxOvershoot === undefined ? (linear ? 0.01 : 1) : opts.maxOvershoot, tol = opts.tol === undefined ? (linear ? 0.01 : 1) : opts.tol, maxTime = opts.maxTime || 10;
+    const d0 = row.drive, base = d0.size * d0.limit > 0 ? d0.T / (d0.size * d0.limit) : row.motorFull;      // motor output at full limit and size 1
+    const mk = (limit, damping) => { const out = base * d0.size * (limit / 100); return Object.assign({}, d0, { K: out * 100, C: 20 * base * d0.size * (damping / 100), T: out, limit: limit / 100, damping: damping / 100 }); };
+    const run = (rate, limit, damping) => { const r = move(Object.assign({}, row, { drive: mk(limit, damping) }), from, to, { rate: rate, tmax: Math.max(maxTime * 3, 30) }); r.ok = r.reached && !r.stalled && r.overshoot <= maxOver && Math.abs(r.sag) <= tol; return r; };
+    const hi = Math.max(row.vlimit || row.vmax || 1, 1), lo = Math.max(1, row.vmin || 1);
+    const dims = [{ name: 'rate', lo: Math.min(lo, hi), hi: linear ? hi : Math.min(180, hi), step: linear ? Math.max(0.05, hi / 40) : 1 }, SLIDERS.limit, SLIDERS.damping];
+    const frugal = opts.objective === 'frugal';
+    const res = Opt.search((x) => {
+      const r = run(x.rate, x.limit, x.damping);
+      if (!r.ok) return { score: Infinity, r: r };
+      if (frugal) return { score: r.time <= maxTime ? x.limit + r.time * 1e-3 : Infinity, r: r };
+      return { score: r.time + x.limit * 1e-4, r: r };
+    }, dims, { budget: 300, keep: 6, maxEval: 900 });
+    const rows = res.top.map((t) => ({ rate: t.x.rate, limit: t.x.limit, damping: t.x.damping, time: t.info.r.time, overshoot: t.info.r.overshoot, sag: t.info.r.sag, peak: t.info.r.peak }));
+    const sv = move(row, from, to, { tmax: Math.max(maxTime * 3, 30) });
+    return { best: rows[0] || null, rows: rows, saved: { rate: row.vmax, limit: Math.round(d0.limit * 100), damping: Math.round(d0.damping * 100), time: sv.time, overshoot: sv.overshoot, sag: sv.sag, ok: sv.reached && !sv.stalled }, evals: res.evals };
+  }
+
+  return { optimize: optimize, SLIDERS: SLIDERS, check: check, move: move, drive: drive, AXV: AXV };
 });

@@ -76,3 +76,20 @@ test('no wheels: said plainly; wheels with no suspension record still give loads
   const r = Ch.analyse(c, KERBIN);
   assert.ok(!r.ok && /No wheels/.test(r.reason));
 });
+
+test('best settings: the ride sliders keep a step from bottoming out, the brake slider stops at the grip limit, the steering limiter follows the speed', () => {
+  const an = Ch.analyse(rover('roverWheel1', { rearOff: true }), KERBIN);
+  const o = Ch.optimize(an, { bumpH: 0.4, bumpV: 8, brakeV: 12, turnV: 8 });
+  assert.ok(o.ride && o.ride.spring >= 0.05 && o.ride.spring <= 3 && o.ride.damper >= 0.05 && o.ride.damper <= 2);
+  assert.ok(Math.abs(o.ride.spring / 0.05 - Math.round(o.ride.spring / 0.05)) < 1e-6, 'a whole slider step');
+  assert.ok(!o.ride.bottoms, 'does not bottom out');
+  assert.ok(o.ride.accel <= o.ride.was.accel + 1e-9 || o.ride.was.bottoms, 'no worse than the saved sliders: ' + o.ride.accel + ' vs ' + o.ride.was.accel);
+  assert.ok(o.brake && o.brake.distance <= o.brake.was.distance + 1e-9 && o.brake.slider % 5 === 0);
+  const full = an.braking(12, 0, 200);
+  if (o.brake.tipLimit === null || full.decel <= o.brake.tipLimit) assert.ok(Math.abs(o.brake.distance - full.distance) < 0.05 * full.distance + 0.01, 'as short as the strongest slider: ' + o.brake.distance + ' vs ' + full.distance);
+  else assert.ok(o.brake.decel <= o.brake.tipLimit + 1e-9 && o.brake.slider < 200, 'held under the tipping limit: ' + o.brake.decel + ' vs ' + o.brake.tipLimit);
+  assert.ok(o.brake.slider <= 200);
+  assert.ok(o.steer && o.steer.angle > 0 && o.steer.angle <= o.steer.range && o.steer.lateral <= o.steer.aLim + 1e-6);
+  const slow = Ch.optimize(an, { turnV: 1 }).steer, fast = Ch.optimize(an, { turnV: 25 }).steer;
+  assert.ok(fast.angle < slow.angle, 'a smaller angle at speed: ' + fast.angle + ' vs ' + slow.angle);
+});

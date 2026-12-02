@@ -111,3 +111,7 @@ It flies the great circle and reports, phase by phase, the distance, time, prope
 **Find a flat strip**: with the terrain pack loaded (Rover or Landing tab), the card searches the exact ground round the start or the destination for strips of the length you ask, in four directions through a grid of points, within the steepest step, relief and end-to-end grade you set; dry land only. "Use as destination" fills in the position and height.
 
 What it is not: no wind or weather, no turns on the way, a pilot who flies the plan exactly, and none of it compared with flights in the game. Cruise settings at which the model cannot trim the craft (the elevators at their stops) are left out and the plan warns if the climb or the only options are like that.
+
+## Take-off in detail
+
+The ground run is flown as a pilot flies it: nose level until the **rotation speed** (by default the speed at which the lift at the take-off pitch would carry the weight), then the nose is raised at 4 degrees per second to the pitch, and the craft lifts off when the lift reaches the weight. The Best settings tab searches the rotation speed and pitch for the shortest run (see [optimisers](optimization.md)). The route planner uses the same run.

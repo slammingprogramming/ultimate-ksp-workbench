@@ -54,7 +54,7 @@ async function main() {
     await page.goto(base);
     await page.waitForSelector('#tabs button');
     const tabs = await page.$$eval('#tabs button', (bs) => bs.map((b) => b.id));
-    assert.deepEqual(tabs, ['tabbtn-chain', 'tabbtn-finder', 'tabbtn-reach', 'tabbtn-scenario', 'tabbtn-tracker', 'tabbtn-planner', 'tabbtn-netplan', 'tabbtn-energy', 'tabbtn-network', 'tabbtn-reentry', 'tabbtn-transfer', 'tabbtn-rendezvous', 'tabbtn-heat', 'tabbtn-career', 'tabbtn-missions', 'tabbtn-missionfile', 'tabbtn-landing', 'tabbtn-flight', 'tabbtn-rover', 'tabbtn-resources', 'tabbtn-antennas', 'tabbtn-help']);
+    assert.deepEqual(tabs, ['tabbtn-chain', 'tabbtn-finder', 'tabbtn-reach', 'tabbtn-scenario', 'tabbtn-tracker', 'tabbtn-planner', 'tabbtn-netplan', 'tabbtn-energy', 'tabbtn-network', 'tabbtn-reentry', 'tabbtn-transfer', 'tabbtn-rendezvous', 'tabbtn-heat', 'tabbtn-career', 'tabbtn-missions', 'tabbtn-missionfile', 'tabbtn-landing', 'tabbtn-flight', 'tabbtn-rover', 'tabbtn-optimize', 'tabbtn-resources', 'tabbtn-antennas', 'tabbtn-help']);
     for (const id of tabs) {
       await page.click('#' + id);
       const panel = '#tab-' + id.replace('tabbtn-', '');
@@ -333,6 +333,15 @@ async function main() {
     await page.waitForSelector('#tab-flight .status:has-text("Planned in"), #tab-flight .status.bad:has-text("No plan")', { timeout: 60000 });
     assert.ok(!/\bnull\b|\bundefined\b|NaN/.test(await page.innerText('#tab-flight')), 'route planner shows no null/undefined/NaN');
     step('aircraft: route planner');
+
+    // the best-settings tab: the craft from the Aircraft tab is there; the staging calculator gives a split
+    await page.click('#tabbtn-optimize');
+    await page.waitForSelector('#tab-optimize >> text=Staging: split the delta-v for the lightest rocket', { timeout: 30000 });
+    await page.click('#tab-optimize button:has-text("Find the best split")');
+    await page.waitForSelector('#tab-optimize >> text=Lift-off mass', { timeout: 30000 });
+    assert.match(await page.innerText('#tab-optimize'), /Every optimiser in the app/);
+    assert.ok(!/null|undefined|NaN/.test(await page.innerText('#tab-optimize')), 'best settings tab shows no null/undefined/NaN');
+    step('best settings tab');
 
     await page.click('#tabbtn-rover');
     await page.waitForSelector('#tab-rover >> text=Fastest', { timeout: 30000 });

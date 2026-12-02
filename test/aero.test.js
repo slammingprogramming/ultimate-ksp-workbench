@@ -378,3 +378,21 @@ test('pitch controls: a canard ahead of the centre of mass deflects the opposite
   const m0 = Aero.aero(m, a, 80, 4, 0, cm).Mpitch, m1 = Aero.aero(m, a, 80, 4, 1, cm).Mpitch;
   assert.ok(m1 > m0, 'nose-up command gives a nose-up moment: ' + m0 + ' -> ' + m1);
 });
+
+test('robotics: best servo settings move the load in the least time without overshooting, and a frugal setting uses the weakest motor that still makes the time', () => {
+  const Robotics = require('../js/robotics.js');
+  const c = Craft.parseCraft(craftText([
+    { part: 'mk1pod.v2', pos: [0, 0, 0], link: [1] },
+    { part: 'hinge_01', pos: [0, 0, -1], rot: NOSE, link: [2] },
+    { part: 'fuelTank', pos: [0, 0, -2.5], rot: NOSE, res: { LiquidFuel: [360, 360], Oxidizer: [440, 440] } },
+  ]));
+  const row = Robotics.check(c, Aero.build(c, { mode: 'air' }), { gm: 3.5316e12, radius: 600000 }, { fuel: 1 }).rows[0];
+  const from = row.soft[0], to = Math.min(row.soft[1], from + 60);
+  const o = Robotics.optimize(row, from, to, {});
+  assert.ok(o.best, 'a setting is found');
+  assert.ok(o.best.rate >= 1 && o.best.rate <= 180 && o.best.limit >= 5 && o.best.limit <= 100 && o.best.damping >= 0 && o.best.damping <= 200);
+  assert.ok(o.best.overshoot <= 1 + 1e-9 && Math.abs(o.best.sag) <= 1 + 1e-9, 'inside the limits: ' + JSON.stringify(o.best));
+  if (o.saved.ok) assert.ok(o.best.time <= o.saved.time + 0.05, 'no slower than the saved settings: ' + o.best.time + ' vs ' + o.saved.time);
+  const f = Robotics.optimize(row, from, to, { objective: 'frugal', maxTime: o.best.time * 2 + 1 });
+  assert.ok(f.best && f.best.limit <= o.best.limit + 1e-9 && f.best.time <= o.best.time * 2 + 1 + 1e-9, 'frugal: ' + JSON.stringify(f.best));
+});
