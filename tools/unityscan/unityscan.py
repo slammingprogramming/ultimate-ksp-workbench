@@ -436,6 +436,11 @@ PQS_SPEC = {
     'FlattenOcean': [('d', 'oceanRadius')],
     'VertexHeightOffset': [('d', 'offset')],
     'VertexHeightNoise': [('i', 'noiseType'), ('f', 'deformity'), ('i', 'seed'), ('f', 'frequency'), ('f', 'lacunarity'), ('f', 'persistance'), ('i', 'octaves'), ('i', 'mode')],
+    'VertexVoronoi': [('d', 'deformation'), ('i', 'voronoiSeed'), ('d', 'voronoiDisplacement'), ('d', 'voronoiFrequency'), ('b', 'enableDistance')],
+    'VertexSimplexHeightMap': [('i', 'seed'), ('d', 'deformity'), ('d', 'octaves'), ('d', 'persistence'), ('d', 'frequency'), ('ptr', 'map'), ('f', 'hStart'), ('f', 'hEnd')],
+    'FlattenArea': [('d', 'outerRadius'), ('d', 'innerRadius'), ('v3', 'position'), ('d', 'flattenTo'), ('b', 'removeScatter'), ('b', 'debugColors'), ('d', 'smoothStart'), ('d', 'smoothEnd'), ('b', 'useLatLon'), ('str', 'bodyName'), ('skip12', ''), ('d', 'lat'), ('d', 'lon'), ('d', 'alt')],
+    'MapDecal': [('d', 'radius'), ('v3', 'position'), ('f', 'angle'), ('ptr', 'map'), ('d', 'deformity'), ('b', 'cullBlack'), ('b', 'useAlphaSmoothing'), ('b', 'absolute'), ('f', 'absoluteOffset'), ('skip12', ''), ('f', 'smoothHeight'), ('f', 'smoothColor'), ('b', 'removeScatter'), ('b', 'debugHighlight')],
+    'MapDecalTangent': [('d', 'radius'), ('v3', 'position'), ('f', 'angle'), ('ptr', 'map'), ('d', 'deformity'), ('b', 'cullBlack'), ('b', 'useAlphaSmoothing'), ('b', 'absolute'), ('d', 'absoluteOffset'), ('skip12', ''), ('f', 'smoothHeight'), ('f', 'smoothColor'), ('b', 'removeScatter'), ('b', 'debugHighlight')],
     'VoronoiCraters': [('d', 'deformation'), ('i', 'vSeed'), ('d', 'vDisp'), ('d', 'vFreq'), ('curve', 'crater'), ('curve', 'jitterCurve'), ('i', 'sSeed'), ('d', 'sOct'), ('d', 'sPers'), ('d', 'sFreq'), ('f', 'jitter'), ('f', 'jitterHeight')],
 }
 
@@ -458,7 +463,11 @@ def _pqs_parse(cls, seg):
         elif kind == 'f': out[name] = f32()
         elif kind == 'd': out[name] = f64()
         elif kind == 'b': out[name] = i32()
-        elif kind == 'ptr': out[name] = struct.unpack_from('<iq', seg, p)[1]; p += 12
+        elif kind == 'ptr': out[name] = list(struct.unpack_from('<iq', seg, p)); p += 12
+        elif kind == 'skip12': p += 12
+        elif kind == 'v3': out[name] = list(struct.unpack_from('<3f', seg, p)); p += 12
+        elif kind == 'str':
+            n = i32(); out[name] = bytes(seg[p:p + n]).decode('latin1'); p += (n + 3) & ~3
         elif kind == 'curve':
             n = i32(); keys = []
             for _ in range(n):
@@ -467,10 +476,73 @@ def _pqs_parse(cls, seg):
     return out
 
 
+class _R:
+    """A little sequential reader over a serialized segment (4-byte aligned bools and strings, as Unity writes them)."""
+    def __init__(s, d, p=0): s.d = d; s.p = p
+    def i(s): v = struct.unpack_from('<i', s.d, s.p)[0]; s.p += 4; return v
+    def f(s): v = struct.unpack_from('<f', s.d, s.p)[0]; s.p += 4; return v
+    def dd(s): v = struct.unpack_from('<d', s.d, s.p)[0]; s.p += 8; return v
+    def b(s): v = bool(s.d[s.p]); s.p += 4; return v
+    def st(s):
+        n = s.i(); v = bytes(s.d[s.p:s.p + n]).decode('latin1'); s.p += (n + 3) & ~3; return v
+
+
+def _header(r):
+    r.p = 12; r.i(); en = r.i() & 255; order = r.i(); r.p += 4
+    return {'enabled': en, 'order': order}
+
+
+def _lerp_range(r):
+    # LerpRange: startStart, startEnd, endStart, endEnd, then startDelta and endDelta (run-time values, 1 / the ramp widths; not kept)
+    v = [r.dd() for _ in range(4)]; r.p += 16
+    return v
+
+
+def _landcontrol_parse(seg):
+    """PQSLandControl: the land classes (the ones with minimumRealHeight / alterRealHeight change the ground: the polar ice caps of Kerbin),
+    the three simplex blends and the height-map switch. The scatter arrays (rocks) are skipped by size: a LandClassScatter is its name plus
+    80 bytes of fixed fields. The tail (88 bytes) holds the module-level fields, so the layout is checked: the arrays must end where it starts."""
+    r = _R(seg); out = _header(r); r.p = 28
+    classes = []
+    for _ in range(r.i()):
+        c = {'name': r.st()}
+        r.p += 32                                    # color, noiseColor
+        c['alt'] = _lerp_range(r); c['lat'] = _lerp_range(r); c['latDouble'] = r.b(); c['latDoubleRange'] = _lerp_range(r); c['lon'] = _lerp_range(r)
+        c['coverage'] = {'blend': r.f(), 'seed': r.i(), 'octaves': r.i(), 'persistence': r.f(), 'frequency': r.f()}
+        r.p += 20                                    # the colour-noise simplex (blend, seed, octaves, persistence, frequency)
+        c['minimumRealHeight'] = r.dd(); c['alterRealHeight'] = r.dd(); r.p += 4 + 32          # alterApparentHeight, then the four run-time deltas
+        for _ in range(r.i()): r.st(); r.dd(); r.st(); r.p += 80; r.i()
+        classes.append(c)
+    for _ in range(r.i()): r.st(); r.p += 80
+    if r.p != len(seg) - 88: raise ValueError('PQSLandControl layout')
+    out['classes'] = classes
+    t = _R(seg, len(seg) - 88); out['useHeightMap'] = t.b(); t.p += 12; out['vHeightMax'] = t.f(); t.b(); t.b()
+    for k in ('altitude', 'latitude', 'longitude'):
+        out[k] = {'blend': t.f(), 'seed': t.i(), 'octaves': t.i(), 'persistence': t.f(), 'frequency': t.f()}
+    return out
+
+
+def _planet_parse(seg):
+    """PQSMod_VertexPlanet (Minmus' whole terrain): seed, deformity, ocean settings and the five simplex/ridged-noise wrappers; the land-class
+    array (colours only) is skipped, terrainRidgeBalance is the last double."""
+    r = _R(seg); out = _header(r); r.p = 28
+    out['seed'] = r.i()
+    for k in ('deformity', 'colorDeformity', 'oceanLevel', 'oceanStep', 'oceanDepth'): out[k] = r.dd()
+    out['oceanSnap'] = r.b()
+    for k in ('terrainSmoothing', 'terrainShapeStart', 'terrainShapeEnd', 'terrainRidgesMin', 'terrainRidgesMax'): out[k] = r.dd()
+    for k in ('continental', 'continentalRuggedness', 'continentalSharpnessMap'):
+        out[k] = {'deformity': r.dd(), 'octaves': r.dd(), 'persistence': r.dd(), 'frequency': r.dd()}
+    out['continentalSharpness'] = {'deformity': r.dd(), 'octaves': r.i(), 'persistence': r.dd(), 'frequency': r.dd()}
+    out['terrainType'] = {'deformity': r.dd(), 'octaves': r.dd(), 'persistence': r.dd(), 'frequency': r.dd()}
+    out['ridgeBalance'] = struct.unpack_from('<d', seg, len(seg) - 8)[0]
+    return out
+
+
 def pqs_facts(scene):
-    """The terrain-noise modules of every body (what the game's PQS adds to the height map): { body: [ { cls, order, ...fields } ] } sorted by
-    order. Heights are built as radius + the sum of the modules in that order; some modules only act inside a band of heights. The modules'
-    random tables are seeded at run time (UnityEngine.Random), so only their statistics are used here, not the exact bumps."""
+    """The terrain modules of every body (what the game's PQS adds to the height): { body: [ { cls, order, ...fields } ] } sorted by order.
+    Heights are built as radius + the modules in that order. A module's map pointer is replaced by the key "<file>:<path id>" of the map
+    object (see pqs_maps). Modules read: the noise modules, FlattenArea, MapDecal(Tangent), VertexVoronoi, VertexSimplexHeightMap,
+    VertexPlanet (Minmus), PQSLandControl (the land classes that change the height)."""
     trans, go_first, go_name = {}, {}, {}
     for fname, r in scene.files.items():
         d, le = r['data'], r['little']
@@ -498,14 +570,45 @@ def pqs_facts(scene):
             g = trans[(fname, f)][0]; last = go_name.get((fname, g), '?')
         return last
     out = {}
-    for name, r, cls, go, gp, off, end, pid in scene.behaviours({'PQSMod_' + k for k in PQS_SPEC}):
-        k = cls[len('PQSMod_'):]
-        try: m = _pqs_parse(k, r['data'][off:end])
-        except Exception: continue
-        m['cls'] = k
+    wanted = {'PQSMod_' + k for k in PQS_SPEC} | {'PQSMod_VertexPlanet', 'PQSLandControl'}
+    for name, r, cls, go, gp, off, end, pid in scene.behaviours(wanted):
+        k = cls[len('PQSMod_'):] if cls.startswith('PQSMod_') else cls
+        seg = r['data'][off:end]
+        try:
+            if k == 'VertexPlanet': m = _planet_parse(seg)
+            elif k == 'PQSLandControl': m = _landcontrol_parse(seg)
+            else: m = _pqs_parse(k, seg)
+        except Exception as e:
+            print('  (could not read %s on %s: %s)' % (cls, top(name, gp), e)); continue
+        for key, val in list(m.items()):
+            if key == 'map' and isinstance(val, list):          # PPtr (file index, path id) -> "<file>:<path id>"
+                fid, mp = val
+                fn = name if fid == 0 else (r['ext'][fid - 1] if 0 < fid <= len(r['ext']) else '?')
+                m[key] = ('%s:%d' % (fn, mp)) if mp else None
+        m['cls'] = k; m['go'] = go
         out.setdefault(top(name, gp), []).append(m)
     for v in out.values(): v.sort(key=lambda m: m['order'])
     return out
+
+
+def pqs_maps(scene, facts, out_dir):
+    """Write every map object the terrain modules point to (height maps and decal maps) to <out_dir>/maps/<n>.map and the index to maps.json:
+    { key: { w, h, bpp, file } }, key = "<serialized file>:<path id>". Pixels are as stored (bpp bytes each, row 0 = the map's first row)."""
+    need = {m['map'] for mods in facts.values() for m in mods if m.get('map')}
+    objs = {}
+    for fname, r, cls, go, gp, off, end, pid in scene.behaviours({'MapSO'}):
+        objs['%s:%d' % (fname, pid)] = (r, off)
+    d = os.path.join(out_dir, 'maps'); os.makedirs(d, exist_ok=True)
+    index = {}
+    for n, key in enumerate(sorted(need)):
+        if key not in objs: continue
+        r, off = objs[key]
+        mname, w, h, bpp, dp, ln = _map_header(r['data'], off, r['little'])
+        fn = 'm%03d.map' % n
+        open(os.path.join(d, fn), 'wb').write(bytes(r['data'][dp:dp + ln]))
+        index[key] = {'name': mname, 'w': w, 'h': h, 'bpp': bpp, 'len': ln, 'file': fn}
+    json.dump(index, open(os.path.join(out_dir, 'maps.json'), 'w'), indent=1)
+    return index
 
 
 def main(ksp, out_json=None, terrain_dir=None):
@@ -578,8 +681,10 @@ def main(ksp, out_json=None, terrain_dir=None):
         print('\n== Terrain maps written to', terrain_dir)
         for k, v in sorted(t.items()): print('  %-8s %s' % (k, {a: b for a, b in v.items() if a != 'biomes'}), len(v.get('biomes', [])), 'biomes')
         pq = pqs_facts(scene)
+        mi = pqs_maps(scene, pq, terrain_dir)
+        json.dump({k: v['radius'] for k, v in facts['bodies'].items() if 'radius' in v}, open(os.path.join(terrain_dir, 'radii.json'), 'w'))
         json.dump(pq, open(os.path.join(terrain_dir, 'noise.json'), 'w'))
-        print('  terrain noise modules for %d bodies written to noise.json' % len(pq))
+        print('  terrain modules for %d bodies written to noise.json, %d module maps to %s/maps (maps.json)' % (len(pq), len(mi), terrain_dir))
 
 
 if __name__ == '__main__':

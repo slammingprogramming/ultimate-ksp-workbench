@@ -86,6 +86,54 @@ test('body: offset, ocean flattening and plain noise modules apply in order', ()
   assert.ok(Math.abs(n.height(5, 5)) <= 300 && n.height(5, 5) === n.height(5, 5));
 });
 
+test('FlattenArea: flat inside the inner radius, eased out to the outer radius, untouched beyond', () => {
+  const R = 100000, map = { w: 4, h: 2, bytes: new Uint8Array(8).fill(255) };
+  const mods = [{ cls: 'VertexHeightMap', order: 1, enabled: 1, deformity: 1000, offset: 0 },
+    { cls: 'FlattenArea', order: 2, enabled: 1, outerRadius: 4000, innerRadius: 1000, position: [R, 0, 0], flattenTo: 300, smoothStart: 0, smoothEnd: 0 }];
+  const b = Pqs.body(mods, () => map, R);
+  assert.strictEqual(b.height(0, 0), 300, 'the centre is flattened to the set height');
+  const mid = b.height(0, 1500 / R * 180 / Math.PI);   // about 1500 m out
+  assert.ok(mid > 300 && mid < 1000, 'eased between: ' + mid);
+  assert.strictEqual(b.height(0, 20), 1000, 'far away: the map');
+});
+
+test('MapDecal: a decal map stamps its height around the position, MapDecalTangent sets a plane', () => {
+  const R = 50000, map = { w: 8, h: 8, bpp: 2, bytes: new Uint8Array(8 * 8 * 2).fill(255) };
+  const base = { cls: 'VertexHeightMap', order: 1, enabled: 1, deformity: 0, offset: 100 };
+  const dec = { cls: 'MapDecal', order: 2, enabled: 1, radius: 2000, position: [R, 0, 0], angle: 0, map: 'k', deformity: 50, cullBlack: false, useAlphaSmoothing: true, absolute: false, absoluteOffset: 0, smoothHeight: 0, smoothColor: 0 };
+  const flat = { w: 2, h: 2, bytes: new Uint8Array(4) };
+  const b = Pqs.body([base, dec], (k) => (k ? map : flat), R);
+  assert.ok(Math.abs(b.height(0, 0) - 150) < 1e-6, 'the stamp adds deformity * height at its centre: ' + b.height(0, 0));
+  assert.strictEqual(b.height(0, 30), 100, 'outside the stamp nothing changes');
+  const tan = Object.assign({}, dec, { cls: 'MapDecalTangent', absolute: true, absoluteOffset: 20 });
+  const t = Pqs.body([base, tan], (k) => (k ? map : flat), R);
+  assert.ok(Math.abs(t.height(0, 0) - 70) < 1e-6, 'absolute: offset + deformity * height / cos: ' + t.height(0, 0));
+});
+
+test('PQSLandControl: where a land class has a minimum real height the ground is lifted to it, plus the alteration (Kerbin polar ice)', () => {
+  const noise = { blend: 0, seed: 1, octaves: 1, persistence: 1, frequency: 1 };
+  const cov = { blend: 0, seed: 4, octaves: 4, persistence: 0.7, frequency: 5 };
+  const ice = { name: 'IceCaps', alt: [-10, -10, 10, 10], lat: [-1, -1, 0.09, 0.09], latDouble: true, lon: [-1, -1, 2, 2], coverage: cov, minimumRealHeight: 20, alterRealHeight: 10 };
+  const mods = [{ cls: 'VertexHeightMap', order: 1, enabled: 1, deformity: 0, offset: -1100 },
+    { cls: 'PQSLandControl', order: 2, enabled: 1, classes: [ice], vHeightMax: 3500, altitude: noise, latitude: noise, longitude: noise }];
+  const b = Pqs.body(mods, () => ({ w: 2, h: 2, bytes: new Uint8Array(4) }), 600000);
+  const pole = b.height(89.6, -101.6), south = b.height(-89.6, 10), mid = b.height(10, 10);
+  assert.ok(Math.abs(pole - 30) < 1e-6 && Math.abs(south - 30) < 1e-6, 'both poles: 20 m minimum plus 10 m: ' + pole + ' ' + south);
+  assert.strictEqual(mid, -1100, 'away from the poles the ground is unchanged');
+});
+
+test('VertexPlanet: Minmus-style terrain stays between the sea-level floor and the deformity, and is repeatable', () => {
+  const w = (d, o, p, f) => ({ deformity: d, octaves: o, persistence: p, frequency: f });
+  const m = { cls: 'VertexPlanet', order: 100, enabled: 1, seed: 23123, deformity: 5000, oceanLevel: 0, oceanStep: 0, oceanDepth: 0, oceanSnap: false, terrainSmoothing: 0.1, terrainShapeStart: 2, terrainShapeEnd: -2,
+    terrainRidgesMin: 0.4, terrainRidgesMax: 1, continental: w(1, 10, 0.4, 1), continentalRuggedness: w(1, 4, 0.5, 0.5), continentalSharpnessMap: w(50, 4, 0.55, 1.5),
+    continentalSharpness: { deformity: 0.001, octaves: 4, persistence: 0.5, frequency: 0.5 }, terrainType: w(1, 12, 0.7, 4), ridgeBalance: 0.1 };
+  const b = Pqs.body([m], () => null, 60000);
+  let lo = 1e9, hi = -1e9;
+  for (let la = -80; la <= 80; la += 8) for (let lo2 = -180; lo2 < 180; lo2 += 8) { const h = b.height(la, lo2); lo = Math.min(lo, h); hi = Math.max(hi, h); }
+  assert.ok(lo >= 0 && hi > 3000 && hi < 6000, lo + ' .. ' + hi);
+  assert.strictEqual(b.height(12, 34), b.height(12, 34));
+});
+
 test('pack: header, maps and the slope and profile helpers', () => {
   const mods = [{ cls: 'VertexHeightMap', order: 10, enabled: 1, deformity: 1000, offset: 0 }];
   const bytes = Buffer.alloc(16 * 8); for (let y = 0; y < 8; y++) for (let x = 0; x < 16; x++) bytes[y * 16 + x] = y * 30;   // rises towards the north
@@ -111,10 +159,19 @@ test('pack: header, maps and the slope and profile helpers', () => {
 const packFile = process.env.KSP_TERRAIN_PACK;
 test('against the game: heights of objects on the ground (needs KSP_TERRAIN_PACK)', { skip: !packFile || !fs.existsSync(packFile || '') }, () => {
   const raw = zlib.gunzipSync(fs.readFileSync(packFile)), pk = Pqs.loadPack(raw.buffer.slice(raw.byteOffset, raw.byteOffset + raw.length));
-  const cases = [['Kerbin', 4.7496, -79.8284, 1086.7], ['Kerbin', 4.7697, -79.8172, 1091.3], ['Kerbin', 42.9196, 135.9612, 5013.4], ['Kerbin', -6.6811, -142.7599, 1680.7],
-    ['Mun', 1.7363, -155.9605, 1949.4], ['Mun', 1.7368, -155.9605, 1949.0]];
-  for (const [b, lat, lon, alt] of cases) {
+  // [body, lat, lon, altitude in the save, what it is, allowed difference]. Flags and Kerbals on EVA stand on the ground; landed craft and debris sit a little above it.
+  const cases = [['Kerbin', 4.7496, -79.8284, 1086.73, 'EVA Kerbal', 1], ['Kerbin', 4.7496, -79.8283, 1086.89, 'flag', 1], ['Kerbin', 89.59098, -101.58846, 30.404, 'flag at the north pole', 0.8],
+    ['Kerbin', -86.4806, -48.5292, 30.403, 'flag near the south pole', 0.8], ['Kerbin', -0.252, -75.0582, 123.597, 'debris 5 km from the space centre', 1.5], ['Kerbin', -6.68108, -142.7599, 1680.7, 'debris', 3],
+    ['Kerbin', 42.9196, 135.9612, 5013.4, 'debris', 3.5], ['Kerbin', 4.7697, -79.8172, 1091.3, 'debris', 2.5], ['Mun', 1.7363, -155.9605, 1949.41, 'landed craft', 2], ['Mun', 1.7368, -155.9605, 1948.96, 'flag', 1.5],
+    ['Duna', 13.8693, -81.0643, 815.62, 'landed craft', 1], ['Duna', 14.7088, -81.7125, 481.97, 'probe', 1], ['Duna', 4.2811, -74.878, 5117.65, 'ship', 1], ['Duna', 14.0552, -81.0819, 808.80, 'EVA Kerbal', 1],
+    ['Duna', -18.626, -6.6910, 4726.35, 'EVA Kerbal', 1], ['Duna', 37.8281, -126.689, 1998.5, 'EVA Kerbal', 1], ['Eve', 6.4519, -18.9038, 3100.69, 'probe', 2], ['Dres', 33.6224, -131.6615, 707.91, 'probe', 1.5],
+    ['Gilly', -13.8507, -142.1229, 5626.17, 'rover', 2]];
+  for (const [b, lat, lon, alt, what, tol] of cases) {
     const h = pk.body(b).height(lat, lon);
-    assert.ok(Math.abs(h - alt) < 3.5, b + ' ' + lat + ',' + lon + ': game ' + alt + ', generator ' + h.toFixed(2));
+    assert.ok(Math.abs(h - alt) <= tol, b + ' ' + what + ' ' + lat + ',' + lon + ': game ' + alt + ', generator ' + h.toFixed(2));
   }
+  // the highest point of Minmus is 5.7 km; its flats are at sea level
+  const mm = pk.body('Minmus'); let max = 0, min = 1e9;
+  for (let la = -85; la <= 85; la += 5) for (let lo = -180; lo < 180; lo += 5) { const h = mm.height(la, lo); max = Math.max(max, h); min = Math.min(min, h); }
+  assert.ok(max > 5500 && max < 5800 && min === 0, 'Minmus ' + min + ' .. ' + max);
 });
