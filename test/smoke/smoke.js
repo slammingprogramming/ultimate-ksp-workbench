@@ -54,7 +54,7 @@ async function main() {
     await page.goto(base);
     await page.waitForSelector('#tabs button');
     const tabs = await page.$$eval('#tabs button', (bs) => bs.map((b) => b.id));
-    assert.deepEqual(tabs, ['tabbtn-chain', 'tabbtn-finder', 'tabbtn-reach', 'tabbtn-scenario', 'tabbtn-tracker', 'tabbtn-planner', 'tabbtn-netplan', 'tabbtn-energy', 'tabbtn-network', 'tabbtn-reentry', 'tabbtn-transfer', 'tabbtn-rendezvous', 'tabbtn-heat', 'tabbtn-career', 'tabbtn-missions', 'tabbtn-landing', 'tabbtn-flight', 'tabbtn-rover', 'tabbtn-resources', 'tabbtn-antennas', 'tabbtn-help']);
+    assert.deepEqual(tabs, ['tabbtn-chain', 'tabbtn-finder', 'tabbtn-reach', 'tabbtn-scenario', 'tabbtn-tracker', 'tabbtn-planner', 'tabbtn-netplan', 'tabbtn-energy', 'tabbtn-network', 'tabbtn-reentry', 'tabbtn-transfer', 'tabbtn-rendezvous', 'tabbtn-heat', 'tabbtn-career', 'tabbtn-missions', 'tabbtn-missionfile', 'tabbtn-landing', 'tabbtn-flight', 'tabbtn-rover', 'tabbtn-resources', 'tabbtn-antennas', 'tabbtn-help']);
     for (const id of tabs) {
       await page.click('#' + id);
       const panel = '#tab-' + id.replace('tabbtn-', '');
@@ -127,6 +127,13 @@ async function main() {
     await page.waitForSelector('#tab-heat >> text=held at the goal temperature', { timeout: 10000 });
     assert.ok(!/null|undefined|NaN/.test(await page.innerText('#tab-heat')), 'heat tab shows no null/undefined/NaN');
     step('heat and radiators');
+
+    await page.click('#tabbtn-missionfile');
+    await page.setInputFiles('#tab-missionfile input[aria-label="Mission files"]', require('path').join(__dirname, '..', 'fixtures', 'mini.mission'));
+    await page.waitForSelector('#tab-missionfile >> text=Reach 5 km', { timeout: 10000 });
+    assert.match(await page.innerText('#tab-missionfile'), /Altitude > 5 km/);
+    assert.ok(!/null|undefined|NaN/.test(await page.innerText('#tab-missionfile')), 'mission files tab shows no null/undefined/NaN');
+    step('mission files');
 
     // Manoeuvre burn + patched conics on the example's first orbiting vessel, then the tracker's mouse and keyboard navigation
     await page.click('#tabbtn-scenario');

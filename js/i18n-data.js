@@ -320,6 +320,7 @@
     ['Compare worlds', 'Comparar mundos', 'Welten vergleichen', 'Comparer les mondes', 'Comparar mundos', '天体を比較'],
   ['Rover routes', 'Rutas de rover', 'Rover-Routen', 'Itinéraires de rover', 'Rotas de rover', 'ローバーのルート'],
   ['Resources', 'Recursos', 'Ressourcen', 'Ressources', 'Recursos', 'リソース'],
+  ['Mission files', 'Archivos de misión', 'Missionsdateien', 'Fichiers de mission', 'Arquivos de missão', 'ミッションファイル'],
   ['Heat', 'Calor', 'Wärme', 'Chaleur', 'Calor', '熱'],
   ['Rendezvous', 'Encuentro orbital', 'Rendezvous', 'Rendez-vous', 'Encontro orbital', 'ランデブー'],
 ];

@@ -19,7 +19,7 @@ systems, and checking each against the code in this repository. **Done** means t
 | Landing gear, wheels | `ModuleWheelBase`, `ModuleAnimatorLandingGear` | partial | aero.js, rover.js | suspension, steering and braking dynamics, gear speed limits |
 | Rover travel | wheel motors, terrain | partial | rover.js | the route search on the exact ground (it is only checked on it, see [terrain](terrain.md)); traction on the real surface |
 | Terrain | `PQS` modules | partial | pqs.js, landing.js, rough-data.js | exact heights are ported for the main modules; map decals, the KSC flat area, land classes, Minmus; the offset/ocean/noise modules of the small worlds are applied but unchecked |
-| Power | `ModuleDeployableSolarPanel`, `ModuleGenerator`, `ModuleAlternator`, RTG, fuel cells | done | energy.js | `ModuleActiveRadiator`, `ModuleDeployableRadiator` (heat rejection), alternators |
+| Power | `ModuleDeployableSolarPanel`, `ModuleGenerator`, `ModuleAlternator`, RTG, fuel cells | done | energy.js | alternators |
 | Heat management | `ModuleCoreHeat`, `ModuleActiveRadiator`, `ModuleDeployableRadiator`, `ModuleHeatEffects` | partial | heat.js | core heat of drills, converters and RTGs and the radiators that cool them are done (see [heat](heat.md)); the radiator's own radiation to space, engine and exhaust heat, `ModuleHeatEffects` |
 | Life support | none in stock | not applicable | | |
 | Crew | `ModuleCommand`, `ModuleExperienceManagement`, `ModuleSAS`, `ModuleReactionWheel`, `ModuleTripLogger` | partial | craft.js (crew mass), career.js (hire cost) | torque of reaction wheels and SAS holds as control power, experience effects beyond science |
@@ -32,7 +32,7 @@ systems, and checking each against the code in this repository. **Done** means t
 | Fairings, cargo, inventory | `ModuleProceduralFairing`, `ModuleCargoBay`, `ModuleInventoryPart`, `ModuleCargoPart` | partial | flightsim.js (fairing mass and shielding) | cargo bay shielding, inventory mass |
 | Parachutes | `ModuleParachute`, `ModuleEvaChute` | partial | aero.js, flightsim.js | opening heights, semi-deployed stage, failures at speed |
 | Lights, animation, variants | many | not needed | | |
-| Mission builder | `Expansions.Missions` | **not modelled** | | |
+| Mission builder | `Expansions.Missions` | reader and checker | missionfile.js | the missions' own logic (AND/OR/THEN, restarts, events) is not run; building a mission inside the app |
 
 ## Seeds that live in a save
 

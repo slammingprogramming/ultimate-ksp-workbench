@@ -26,6 +26,7 @@ career saves.
 | [Landing](landing.md) | find landing sites by tilt, latitude, height and biome; science and Breaking Ground planning for a site |
 | [Game settings and mods](settings-and-mods.md) | set difficulty and the Tracking Station, enable antenna packs, import mod antennas and planet packs |
 | [Translations](translations.md) | use the interface in Spanish, German, French, Portuguese or Japanese; what is translated; how to correct or add a language |
+| [Mission files](mission-files.md) | read a Making History mission: objectives, vessel build rules, score; check your rockets against the rules |
 | [Rendezvous and docking](rendezvous.md) | phase angle, plane change, phasing orbit, cheapest intercept, final approach |
 | [Heat and radiators](heat.md) | core temperature of drills, converters and RTGs; how many radiators hold the goal |
 | [Exact terrain](terrain.md) | compute the game's ground exactly (height and slope at any point, a route on the real hills), and how to load it |

@@ -1,0 +1,131 @@
+MISSION
+{
+	id = 11111111-2222-3333-4444-555555555555
+	idName = Mini Test
+	title = #autoLOC_9000001	//#autoLOC_9000001 = Mini Test Mission
+	briefing = #autoLOC_9000002	//#autoLOC_9000002 = Reach 5 km and come back.<br>Then go to orbit.
+	author = Test
+	difficulty = Beginner
+	order = 1
+	SITUATION
+	{
+		startType = VAB
+		startUT = 0
+		instructorName = Instructor_Gene
+		ROSTER
+		{
+			KERBAL
+			{
+				name = Jebediah Kerman
+				trait = Pilot
+			}
+		}
+	}
+	SCOREMODULES
+	{
+	}
+	NODES
+	{
+		NODE
+		{
+			title = #autoLOC_9000010	//#autoLOC_9000010 = Start
+			id = a0000000-0000-0000-0000-000000000001
+			category = Start
+			isStartNode = True
+			isObjective = False
+			TONODEIDS
+			{
+				nodeID = a0000000-0000-0000-0000-000000000002
+			}
+		}
+		NODE
+		{
+			title = #autoLOC_9000011	//#autoLOC_9000011 = Build the test rocket
+			id = a0000000-0000-0000-0000-000000000002
+			category = Spawnable
+			isObjective = False
+			TONODEIDS
+			{
+				nodeID = a0000000-0000-0000-0000-000000000003
+			}
+			ACTIONS
+			{
+				ACTIONMODULE
+				{
+					name = ActionCreateVessel
+					VESSELSITUATION
+					{
+						ship = #autoLOC_9000012	//#autoLOC_9000012 = Test Rocket
+						vesselDescription = #autoLOC_9000013	//#autoLOC_9000013 = A small rocket
+						playerCreated = True
+						filterType = availableParts
+						availableParts = probeCoreSphere
+						availableParts = solidBooster
+						requiredParts = probeCoreSphere
+						MODULES
+						{
+							MODULE
+							{
+								name = VesselRestriction_PartCount
+								numberOfParts = 14
+								comparisonOperator = LessOrEqual
+							}
+							MODULE
+							{
+								name = VesselRestriction_Mass
+								mass = 3.3
+								comparisonOperator = LessOrEqual
+							}
+						}
+					}
+				}
+			}
+		}
+		NODE
+		{
+			title = #autoLOC_9000014	//#autoLOC_9000014 = Reach 5 km
+			id = a0000000-0000-0000-0000-000000000003
+			category = Vessel
+			isObjective = True
+			TONODEIDS
+			{
+				nodeID = a0000000-0000-0000-0000-000000000004
+			}
+			TESTGROUPS
+			{
+				TESTGROUP
+				{
+					TESTMODULE
+					{
+						name = TestVesselAltitude
+						altitude = 5000
+						useRadarAltimiter = False
+						comparisonOperator = GreaterThan
+					}
+				}
+			}
+		}
+		NODE
+		{
+			title = #autoLOC_9000015	//#autoLOC_9000015 = Score for 5 km
+			id = a0000000-0000-0000-0000-000000000004
+			category = CurrencyAndScore
+			isObjective = False
+			ACTIONS
+			{
+				ACTIONMODULE
+				{
+					name = ActionMissionScore
+					SCOREMODULES
+					{
+						SCOREMODULE
+						{
+							name = ScoreModule_Completion
+							bonusScore = 1000
+						}
+					}
+				}
+			}
+		}
+	}
+}
