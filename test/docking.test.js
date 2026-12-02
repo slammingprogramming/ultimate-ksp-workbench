@@ -34,3 +34,23 @@ test('docking: the pull follows the game\'s law, strongest near 22 cm, and heavi
   assert.ok(light.reached && heavy.reached && light.speed > heavy.speed, 'speeds ' + light.speed + ' ' + heavy.speed);
   assert.ok(heavy.withinSpeed && !light.withinSpeed);
 });
+
+test('docking: the magnet slider (0 to 200%) scales the pull; light vessels capture only with weaker magnets; torque squares the ports', () => {
+  const a = Dk.spec('dockingPort2');
+  assert.ok(Math.abs(Dk.pull(Object.assign({}, a, { acquireForceTweak: 50 }), 0.5) - 1) < 1e-9);
+  assert.strictEqual(Dk.pull(Object.assign({}, a, { acquireForceTweak: 0 }), 0.3), 0);
+  const light = { mass: 5, inertia: 6, arm: 1.5 }, heavy = { mass: 100, inertia: 800, arm: 4 };
+  const st = { lateral: 0.1, angle: 2, closing: 0.1 };
+  assert.ok(!Dk.simulate(a, light, light, st).captured, 'full magnets throw a 5 t pair through the capture range');
+  const r = Dk.tweakRange(a, light, light, st);
+  assert.ok(r.good.length > 0 && r.good.every((t) => t < 100), 'gentler magnets capture: ' + JSON.stringify(r));
+  assert.ok(Dk.simulate(a, heavy, heavy, st).captured, '100 t pair captures at full strength');
+  // no magnets at all: the vessels just drift through (no capture)
+  assert.ok(!Dk.simulate(a, heavy, heavy, Object.assign({ tweak: 0 }, st)).captured);
+  // the torque turns a crooked port square: a 10 degree error shrinks
+  const t = Dk.simulate(a, heavy, heavy, { lateral: 0, angle: 10, closing: 0.1 });
+  assert.ok(t.path.length > 3 && t.path[t.path.length - 1][3] < 10, 'angle ends below 10: ' + t.path.map((p) => p[3].toFixed(1)).join(' '));
+  // body(): mass, inertia and the lever of a stack along y
+  const b = Dk.body([{ pos: [0, 0, 0], mass: 1 }, { pos: [0, 2, 0], mass: 1 }], { pos: [0, 2, 0], axis: [0, 1, 0] });
+  assert.ok(Math.abs(b.mass - 2) < 1e-9 && Math.abs(b.arm - 1) < 1e-9 && b.inertia > 0);
+});

@@ -325,11 +325,32 @@ test('robotics: a hinge with a load on its top node reports the torque it holds,
   const x = r.rows[0];
   assert.strictEqual(x.kind, 'hinge');
   assert.ok(x.movingMass > 4 && x.movingMass < 4.5, 'the tank hangs on the servo: ' + x.movingMass);
-  assert.ok(x.lever > 0.5 && x.lever < 2.5, 'lever ' + x.lever);
-  assert.ok(Math.abs(x.load - x.movingMass * r.g * x.lever) < 1e-9, 'torque = weight x lever');
+  assert.strictEqual(x.axis, 'X', 'the part file sets mainAxis = X');
+  assert.ok(Math.abs(Math.abs(x.axisCraft[0]) + Math.abs(x.axisCraft[1]) + Math.abs(x.axisCraft[2]) - 1) < 1e-6, 'the axis is a coordinate axis of the craft');
+  assert.ok(x.lever > 0.3 && x.lever < 2.5, 'lever across the axis ' + x.lever);
+  assert.ok(Math.abs(x.loadWorst - x.movingMass * r.g * x.lever) < 1e-9, 'worst torque = weight x the distance from the axis');
+  assert.ok(x.load <= x.loadWorst + 1e-9, 'upright load never exceeds the worst case: ' + x.load + ' ' + x.loadWorst);
   assert.strictEqual(x.holds, x.load <= x.motor);
   assert.ok(x.range === 180 && x.vmax === 180 && Math.abs(x.traverseTime - 1) < 1e-9, 'range and speed of the G-11');
   assert.ok(x.ec > 0 && x.ecTooltip > 0);
+  assert.ok(x.up && x.up.reached && x.up.time >= x.traverseTime, 'the sweep with the load takes at least the ideal time: ' + (x.up && x.up.time));
   const moon = Robotics.check(c, model, { gm: 6.5138398e10, radius: 200000 }, { fuel: 1 }).rows[0];
-  assert.ok(moon.load < x.load / 3, 'a smaller world loads it less');
+  assert.ok(moon.loadWorst < x.loadWorst / 3, 'a smaller world loads it less');
+});
+
+test('robotics: the servo drive follows a moving target with a spring, a damper and a force limit', () => {
+  const Robotics = require('../js/robotics.js');
+  const hinge = (grav, T) => ({ kind: 'hinge', drive: { K: 2000, C: 400, T: T }, inertia: 10, movingMass: 4, vmax: 90, gravityAt: () => grav });
+  const free = Robotics.move(hinge(0, 200), 0, 90);
+  assert.ok(free.reached && free.time > 1 && free.time < 2, 'a free load arrives just after the target (1 s at 90 deg/s): ' + free.time);
+  assert.ok(free.overshoot < 1, 'damped: ' + free.overshoot);
+  const lift = Robotics.move(hinge(-120, 200), 0, 90);
+  assert.ok(lift.settled && lift.time >= free.time * 0.9, 'a load against gravity arrives: ' + lift.time);
+  assert.ok(Math.abs(lift.sag - 120 / 2000 / (Math.PI / 180)) < 0.2 && !lift.reached, 'the spring leaves a sag of load / stiffness = 3.4 deg: ' + lift.sag);
+  const stall = Robotics.move(hinge(-250, 200), 0, 90, { tmax: 20 });
+  assert.ok(stall.stalled && !stall.reached, 'gravity beyond the motor output: it cannot lift');
+  const piston = Robotics.move({ kind: 'piston', drive: { K: 80000, C: 16000, T: 800 }, movingMass: 20, vmax: 5, gravityAt: () => -196 }, 0, 1.6);
+  assert.ok(piston.reached && piston.time >= 0.32, 'piston: ' + piston.time);
+  const d = Robotics.drive({ kind: 'hinge', motor: 200 }, { servoMotorSize: 50, servoMotorLimit: 50, hingeDamping: 50 });
+  assert.ok(Math.abs(d.T - 50) < 1e-9 && Math.abs(d.K - 5000) < 1e-9 && Math.abs(d.C - 20 * 200 * 0.5 * 0.5) < 1e-9, 'drive from the sliders: ' + JSON.stringify(d));
 });

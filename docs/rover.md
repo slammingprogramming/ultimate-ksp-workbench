@@ -42,3 +42,7 @@ With the terrain pack loaded (see [terrain](terrain.md)) the card **Plan the rou
 * **Staying in touch**: the card "Staying in touch along the route" puts a landed rover with the antenna power you set on 12 points along the route and scans one rotation of the body against the relays and ground stations of the Scenario tab; each point gets the share of time it is in touch. Stock CommNet has no terrain blocking, so a deep crater is not shadowed (a mod may).
 * No battery or solar simulation beyond the charge total, no night driving.
 * Minmus, Ike, Gilly, Bop and Pol have no height map in the files: slopes are unknown, so there is no route planning for them.
+
+## Wheels: suspension, steering and brakes
+
+The card **Wheels: suspension, steering and brakes** (rover craft only) reads the wheel parts and their saved sliders: the load on each wheel, the spring rate and the static sag, the damping ratio, a step of a height and speed you give (does the suspension bottom out, what g does the chassis feel), the steering angle against speed and the turning circle (about the axle line of the wheels that do not steer; with all wheels steering, about the middle), and the stopping distance from a speed on a slope with the brake slider as saved. Read from the game's code (RESEARCH section 14); not compared with a drive in the game.

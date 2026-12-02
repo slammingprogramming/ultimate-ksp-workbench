@@ -156,6 +156,56 @@ class P
         }
     }
 
+    // Custom attributes of a field (KSPField, UI_FloatRange ...): the attribute type and its named arguments
+    // when they are plain numbers, booleans or strings (fixed constructor arguments are not decoded).
+    static string Attrs(CustomAttributeHandleCollection col)
+    {
+        var sb = new StringBuilder();
+        foreach (var ah in col)
+        {
+            var a = md.GetCustomAttribute(ah);
+            string tn = "?";
+            if (a.Constructor.Kind == HandleKind.MemberReference)
+            {
+                var mr = md.GetMemberReference((MemberReferenceHandle)a.Constructor);
+                if (mr.Parent.Kind == HandleKind.TypeReference) tn = md.GetString(md.GetTypeReference((TypeReferenceHandle)mr.Parent).Name);
+            }
+            else if (a.Constructor.Kind == HandleKind.MethodDefinition)
+            {
+                var mdf = md.GetMethodDefinition((MethodDefinitionHandle)a.Constructor);
+                tn = md.GetString(md.GetTypeDefinition(mdf.GetDeclaringType()).Name);
+            }
+            sb.Append("  @" + tn);
+            try
+            {
+                var r = md.GetBlobReader(a.Value);
+                if (r.ReadUInt16() != 1) continue;
+                int n = r.RemainingBytes >= 2 ? r.ReadUInt16() : 0;
+                var parts = new List<string>();
+                for (int i = 0; i < n; i++)
+                {
+                    r.ReadByte(); byte ty = r.ReadByte();
+                    if (ty == 0x55) r.ReadSerializedString();   // enum: type name comes first
+                    string name = r.ReadSerializedString();
+                    string v;
+                    switch (ty)
+                    {
+                        case 0x0C: v = r.ReadSingle().ToString("R"); break;
+                        case 0x0D: v = r.ReadDouble().ToString("R"); break;
+                        case 0x02: v = r.ReadBoolean().ToString(); break;
+                        case 0x08: case 0x55: v = r.ReadInt32().ToString(); break;
+                        case 0x0E: v = r.ReadSerializedString(); break;
+                        default: v = "?"; i = n; break;
+                    }
+                    parts.Add(name + "=" + v);
+                }
+                if (parts.Count > 0) sb.Append("(" + string.Join(", ", parts) + ")");
+            }
+            catch { }
+        }
+        return sb.ToString();
+    }
+
     static void Main(string[] args)
     {
         foreach (var f in typeof(OpCodes).GetFields(BindingFlags.Public | BindingFlags.Static))
@@ -178,7 +228,7 @@ class P
                 continue;
             }
             Console.WriteLine("### " + full);
-            foreach (var fh in td.GetFields()) { var f = md.GetFieldDefinition(fh); var sr = md.GetBlobReader(f.Signature); Console.WriteLine("  field " + md.GetString(f.Name) + "  [" + f.Attributes + "]  type=" + FieldType(sr)); }
+            foreach (var fh in td.GetFields()) { var f = md.GetFieldDefinition(fh); var sr = md.GetBlobReader(f.Signature); Console.WriteLine("  field " + md.GetString(f.Name) + "  [" + f.Attributes + "]  type=" + FieldType(sr) + Attrs(f.GetCustomAttributes())); }
             foreach (var mh in td.GetMethods())
             {
                 var m = md.GetMethodDefinition(mh);

@@ -171,10 +171,12 @@
         let sv = null;
         try { sv = Rb.check(craft, model, body, { fuel: s.fuel }); } catch (e) { sv = null; }
         if (sv && sv.rows.length) {
+          const U = (r) => (r.kind === 'piston' ? ' m' : '°');
+          const sweep = (r) => (r.sweepTime === undefined ? '–' : (r.sweepOk ? f1(r.sweepTime) : 'does not get there') + (r.sag && Math.abs(r.sag) > 0.5 ? ', sags ' + f1(Math.abs(r.sag)) + U(r) : ''));
           parts.push(h('div', { class: 'card' }, h('h3', {}, 'Servos on ' + body.name + ' (gravity ' + f1(sv.g) + ' m/s²)'),
-            h('div', { class: 'scroll' }, h('table', {}, h('thead', {}, h('tr', {}, ['Servo', 'Kind', 'Holds', 'Load', 'Motor output', 'Moving mass t', 'Lever m', 'Range', 'Top rate', 'Full sweep s', 'Charge/s moving'].map((t) => h('th', { text: t })))),
-              h('tbody', {}, sv.rows.map((r) => h('tr', { class: r.holds ? '' : 'bad' }, [r.id, r.label, r.holds ? 'yes (x' + f1(r.margin) + ')' : 'NO (needs x' + f1(1 / r.margin) + ' the motor)', f1(r.load) + ' ' + r.unit, f1(r.motor) + ' ' + r.unit, f1(r.movingMass), f1(r.lever), f0(r.range) + (r.kind === 'piston' ? ' m' : '°'), f1(r.vmax) + (r.kind === 'piston' ? ' m/s' : '°/s'), r.traverseTime === null ? '–' : f1(r.traverseTime), f1(r.ec)].map((x) => h('td', { text: x }))))))),
-            h('p', { class: 'hint', text: 'A static check: the weight of everything on the moving side of the servo (what hangs on its top node) times its lever, against the motor output the part file gives (hinges and rotation servos in kN·m, pistons in kN). The hinge axis is not in the craft file, so the load is the worst case with the lever across gravity; a rotation servo with a vertical axis is not loaded by gravity. The charge is the rule of the game (rate × motor output × speed over the reference speed) while moving at the top rate. Inertia, flex of the joints and the damping of the servo itself are not modelled.' })));
+            h('div', { class: 'scroll' }, h('table', {}, h('thead', {}, h('tr', {}, ['Servo', 'Kind', 'Axis', 'Holds (craft upright)', 'Load, upright', 'Load, worst attitude', 'Motor output', 'Moving mass t', 'Distance from the axis m', 'Range', 'Top rate', 'Sweep with the load s', 'Charge/s moving'].map((t) => h('th', { text: t })))),
+              h('tbody', {}, sv.rows.map((r) => h('tr', { class: r.holds ? '' : 'bad' }, [r.id, r.label, r.axis + ' (craft ' + r.axisCraft.map((v) => f1(v)).join(', ') + ')', r.holds ? 'yes (x' + f1(r.margin) + ')' : 'NO (needs x' + f1(1 / r.margin) + ' the motor)', f1(r.load) + ' ' + r.unit, f1(r.loadWorst) + ' ' + r.unit + (r.holdsWorst ? '' : ' (more than the motor)'), f1(r.motor) + ' ' + r.unit, f1(r.movingMass), f1(r.lever), f0(r.range) + U(r), f1(r.vmax) + (r.kind === 'piston' ? ' m/s' : '°/s'), sweep(r), f1(r.ec)].map((x) => h('td', { text: x }))))))),
+            h('p', { class: 'hint', text: 'The axis is the mainAxis of the part file turned by the rotation of the part in the craft file (the saved servo rotation of the stock and saved servos checked agrees with it). Load: the torque (hinges, rotation servos, kN·m) or force (pistons, kN) gravity puts on the servo over its travel with the craft upright; the worst attitude is the weight times the distance of the moving centre of mass from the axis. The motor output is the maximum of the part times the "motor size" and "motor limit" saved in the craft. "Sweep with the load" runs the drive of the game on the joint (spring = 100 × output, damper = 20 × maximum × size × damping, force limited to the output, the target moving at the top rate) with the inertia of the moving parts and gravity; the spring leaves a sag under a steady load. Charge: the rule of the game (rate × output × speed over the reference speed) at the top rate. Not modelled: flex of the joints, aerodynamic loads on the moving side, the springs of the soft limits.' })));
         }
       }
 
@@ -434,6 +436,14 @@
             field('Obstacle m', num(Ld.obstacle, (v) => { Ld.obstacle = v === null ? 15 : v; changed(); }, { size: 4, label: 'obstacle height' }))),
           res,
           h('p', { class: 'hint' }, 'Gear down. The stall speed is the slowest level speed at which the wings can carry the craft within an angle of attack of 20°. The glide uses the lift-to-drag ratio at the approach speed with the engines idle; the roll-out slows the craft with drag and the wheel brakes at the touchdown angle of attack, the wings still carrying part of the weight. A landing in the game also depends on how smoothly the pilot flares and on the gear\'s limits, which are not modelled.')));
+      }
+
+      // ---- route planner ---------------------------------------------------------------------------------------
+      if (window.KSPAirRouteUI) {
+        const bo = { mode: s.mode, forward: model.f, up: model.u };
+        if (s.rpm) bo.rpm = s.rpm;
+        if (s.blade !== null && s.blade !== undefined) bo.blade = s.blade; else if (s.bladeMode !== 'saved') bo.blade = 'auto';
+        parts.push(window.KSPAirRouteUI.card({ craft: craft, body: body, state: s, build: bo, changed: changed }));
       }
 
       // ---- envelope, take-off, range ---------------------------------------------------------------------------

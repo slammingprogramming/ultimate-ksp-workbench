@@ -1,13 +1,19 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 /* Servos of a craft (KSPRobotics): hinges, pistons and rotation servos of Breaking Ground. Pure logic, no DOM access.
  *
- * Values come from the part files (js/flight-data.js, `servo`); the rules from BaseServo (Expansions.Serenity) read with tools/ildump: the electric charge a moving servo draws is
- * baseResourceConsumptionRate * motorOutput * (velocity / referenceConsumptionVelocity); the tooltip's most is baseRate * (motor size / 100) * maxMotorOutput / efficiency; the mass
- * of the motor is motorizedMassPerKN * driveUnit. Static check, not a physics run: a servo holds a load when the torque (hinge, rotation servo: kN m) or force (piston: kN) the
- * attached mass puts on it is below the motor's output (maxMotorOutput). The gravity used is the body's surface gravity.
- * What is read from the craft: the servo's moving side is the part (and everything hanging on it) that sits on its `top` attachment node (or, for a rotation servo, any of its
- * other nodes); the lever is the distance from the servo to the centre of mass of that part of the craft. Which way the hinge turns is not known from the craft file, so the
- * hinge holding load is the worst case (the lever across gravity).
+ * Read with tools/ildump from Expansions.Serenity (docs/RESEARCH.md section 14); values from the part files (js/flight-data.js, `servo`) and from the servo's module in the craft file.
+ *  - The axis: the part file's `mainAxis` (X, X-, Y, Y-, Z, Z-; the game's default is Z) in the part's own frame, turned by the part's rotation in the craft file. The craft file stores
+ *    the servo transform as `servoTransformRotation` = AngleAxis(targetAngle, mainAxis): in the stock craft and saves checked here (one hinge about X, three rotors about Y) the axis
+ *    of that quaternion is exactly the part file's mainAxis. The pivot is the part's origin (`servoTransformPosition` is 0,0,0).
+ *  - The moving side: the parts on the servo's `servoAttachNodes` node and everything hanging on them, never going back through the servo.
+ *  - The motor: motorOutput = maxMotorOutput x servoMotorSize/100 x servoMotorLimit/100 (kN m for hinges and rotation servos, kN for pistons). The joint drive the game sets on its
+ *    ConfigurableJoint: spring = motorOutput x 100 (per radian or per metre), damper = 20 x maxMotorOutput x servoMotorSize/100 x damping/100 (hingeDamping or pistonDamping, 100 by
+ *    default, 0 to 200), maximum force = motorOutput. Each physics step the drive's target moves toward the commanded value by traverseVelocity x dt (MoveTowards, a constant rate),
+ *    and the joint pulls the load after it.
+ *  - Electric charge while moving: baseResourceConsumptionRate x motorOutput x (velocity / referenceConsumptionVelocity); mass of the motor motorizedMassPerKN x driveUnit.
+ * `check` gives, per servo, the torque (or force) gravity puts on it over its travel with the craft upright and in the worst attitude, whether the motor holds it, and a simulated
+ * sweep with the load (`move`): a spring-damper drive with the force limit, the load's inertia about the axis and gravity. Not modelled: the joint's own flexing (the parts are rigid
+ * here), connectedMassScale, aerodynamic loads on the moving parts, and the angular limits' soft springs.
  */
 (function (root, factory) {
   if (typeof module === 'object' && module.exports) module.exports = factory(require('./flight-data.js'), require('./aero.js'));
@@ -16,14 +22,69 @@
   'use strict';
 
   const KIND = { hinge: 'Hinge', piston: 'Piston', rotation: 'Rotation servo' };
+  const AXV = { X: [1, 0, 0], 'X-': [-1, 0, 0], Y: [0, 1, 0], 'Y-': [0, -1, 0], Z: [0, 0, 1], 'Z-': [0, 0, -1] };
+  const RAD = Math.PI / 180;
+  const num = (v, d) => { const n = parseFloat(v); return isFinite(n) ? n : d; };
+  const pair = (v) => { const m = /\(?\s*(-?[\d.eE+-]+)\s*,\s*(-?[\d.eE+-]+)\s*\)?/.exec(String(v || '')); return m ? [parseFloat(m[1]), parseFloat(m[2])] : null; };
+  const rotAbout = (v, axis, deg) => {
+    const t = deg * RAD, c = Math.cos(t), s = Math.sin(t);
+    return A.add(A.add(A.mul(v, c), A.mul(A.cross(axis, v), s)), A.mul(axis, A.dot(axis, v) * (1 - c)));
+  };
 
-  /** Servos of a craft with the load each carries. model = Aero.build(craft); body = { gm, radius }; opts: fuel (0..1). */
+  /** The drive the game sets on a servo's joint: { K (kN m/rad or kN/m), C (kN m s/rad or kN s/m), T (the force limit, kN m or kN) }. */
+  function drive(s, mod) {
+    const size = num(mod && mod.servoMotorSize, 100) * 0.01, limit = num(mod && mod.servoMotorLimit, 100) * 0.01;
+    const damp = num(mod && (s.kind === 'piston' ? mod.pistonDamping : mod.hingeDamping), 100) * 0.01;
+    const out = s.motor * size * limit;
+    return { K: out * 100, C: 20 * s.motor * size * damp, T: out, size: size, limit: limit, damping: damp };
+  }
+
+  /**
+   * Move one servo with its load from `from` to `to` (degrees, or metres for a piston). row: one row of `check` (it carries the drive, the load's inertia or mass and the gravity
+   * geometry). The target of the drive moves at `rate` (deg/s or m/s; the top rate by default); the joint follows with the spring, damper and force limit. Returns
+   * { reached (within half a degree or 5 mm), settled, time, peak (largest drive torque or force), sag (target minus where it rests), stalled, overshoot, path }.
+   */
+  function move(row, from, to, opts) {
+    opts = opts || {};
+    const rate = opts.rate || row.vmax || 1, d = row.drive, linear = row.kind === 'piston';
+    const sc = linear ? 1 : RAD;                                           // the drive works in radians or metres
+    const mass = linear ? Math.max(row.movingMass, 1e-3) : Math.max(row.inertia, 1e-3);
+    const wn = Math.sqrt(Math.max(d.K, 1e-9) / mass);
+    const dt = Math.min(0.005, Math.max(2e-5, 0.1 / wn));
+    const tmax = opts.tmax || 120, tol = linear ? 0.005 : 0.5;
+    let x = from, w = 0, tgt = from, t = 0, peak = 0, over = 0, i = 0;                // w: rad/s or m/s
+    const dir = Math.sign(to - from) || 1;
+    const path = [];
+    while (t < tmax) {
+      const step = rate * dt;
+      tgt = Math.abs(to - tgt) <= step ? to : tgt + dir * step;
+      const Ts = d.K * (tgt - x) * sc, gr = row.gravityAt(x);
+      // the damper is taken implicitly (stable for any step), the force limit clamps the drive
+      let w2 = (w + dt * (Ts + gr) / mass) / (1 + dt * d.C / mass);
+      let T = Ts - d.C * w2;
+      if (T > d.T || T < -d.T) { T = T > 0 ? d.T : -d.T; w2 = w + dt * (T + gr) / mass; }
+      peak = Math.max(peak, Math.abs(T));
+      w = w2; x += (w / sc) * dt; t += dt; i++;
+      over = Math.max(over, dir * (x - to));
+      if (path.length < 300 && i % Math.max(1, Math.round(0.05 / dt)) === 0) path.push([t, x]);
+      // at rest: the spring leaves a sag under a steady load (a drive with no integral term); at the force limit it cannot hold or lift
+      if (tgt === to && Math.abs(w) < (linear ? 0.01 : 0.0087)) {
+        const xeq = to + gr / (d.K * sc), atLimit = Math.abs(T) >= d.T * 0.999;
+        if (atLimit && Math.abs(T + gr) < 1e-3 * Math.max(1, d.T) && Math.abs(to - x) > tol * 4) return { reached: false, settled: true, time: t, peak: peak, sag: to - x, stalled: true, overshoot: Math.max(0, over), path: path };
+        if (Math.abs(x - xeq) < tol * 0.5) return { reached: Math.abs(to - x) < tol, settled: true, time: t, peak: peak, sag: to - x, stalled: false, overshoot: Math.max(0, over), path: path };
+      }
+    }
+    return { reached: false, settled: false, time: t, peak: peak, sag: to - x, stalled: true, overshoot: Math.max(0, over), position: x, path: path };
+  }
+
+  /** Servos of a craft with the load each carries. model = Aero.build(craft); body = { gm, radius }; opts: fuel (0..1), down (unit vector, which way gravity pulls in the craft's axes; default: down for a craft sitting upright). */
   function check(craft, model, body, opts) {
     opts = opts || {};
     const g = body.gm / (body.radius * body.radius);
     const frac = opts.fuel === undefined ? model.fuel : opts.fuel;
+    const down = A.unit(opts.down || A.mul(model.u || [0, 1, 0], -1));
     const byIdx = new Map(model.parts.map((e) => [e.i, e]));
-    const massOf = (e) => { let m = e.dry; for (const k of Object.keys(e.res)) m += e.res[k] * (model.burn && model.burn.has(k) ? frac : 1); return m; };
+    const massOf = (e) => { let m = Math.max(0, e.dry); for (const k of Object.keys(e.res)) m += e.res[k] * (model.burn && model.burn.has(k) ? frac : 1); return m; };      // an empty external seat comes out slightly negative from the crew rule: floor at 0
     const adj = craft.parts.map(() => new Set());
     craft.parts.forEach((p, i) => { for (const c of p.links || []) { adj[i].add(c); adj[c].add(i); } if (p.parent >= 0) { adj[i].add(p.parent); adj[p.parent].add(i); } });
     const rows = [];
@@ -33,7 +94,8 @@
       const s = fd.servo[0];
       const e = byIdx.get(i);
       if (!e) return;
-      // the moving side: the parts on the servo's top node (and for a rotation servo its other nodes), and everything hanging on them, never going back through the servo
+      const mod = (p.extra || []).find((x) => /^ModuleRobotic(ServoHinge|ServoPiston|RotationServo)$/.test(x.name)) || {};
+      // the moving side: the parts on the servo's top node(s), and everything hanging on them, never going back through the servo
       const nodes = (s.top || 'top').split(',').map((x) => x.trim());
       const start = [];
       for (const nm of nodes) { const j = p.att && p.att[nm]; if (j !== undefined && j !== i) start.push(j); }
@@ -45,32 +107,44 @@
       let m = 0, c = [0, 0, 0];
       for (const j of seen) { const q = byIdx.get(j); if (!q) continue; const mm = massOf(q); m += mm; c = A.add(c, A.mul(q.com, mm)); }
       const com = m > 0 ? A.mul(c, 1 / m) : e.pos;
-      const arm = A.sub(com, e.pos), lever = A.len ? A.len(arm) : Math.hypot(arm[0], arm[1], arm[2]);
-      const weight = m * g;                                                       // kN
-      const axisW = A.unit(A.rot(e.q, [0, 1, 0]));                                 // the part's own Y axis in craft axes
-      let load = 0, unit = 'kN m', note = '';
-      if (s.kind === 'hinge') { load = weight * lever; note = 'the hinge axis is not known from the craft file: the lever is taken across gravity (worst case)'; }
-      else if (s.kind === 'piston') { load = weight; unit = 'kN'; note = 'a vertical piston carries the whole weight; tilted, less'; }
-      else {
-        // a rotation servo turns the load about its axis: gravity only loads it when the axis is not vertical; the worst case is the lever across the axis
-        const perp = Math.hypot(arm[0] - A.dot(arm, axisW) * axisW[0], arm[1] - A.dot(arm, axisW) * axisW[1], arm[2] - A.dot(arm, axisW) * axisW[2]);
-        load = weight * perp; note = 'holding torque with the axis horizontal (worst case); with the axis vertical gravity does not load it';
+      const arm = A.sub(com, e.pos);
+      const axisName = s.axis || 'Z';
+      const axisW = A.unit(A.rot(e.q, AXV[axisName] || AXV.Z));
+      const weight = m * g;                                                     // kN
+      const F = A.mul(down, weight);
+      const along = A.dot(arm, axisW), perpV = A.sub(arm, A.mul(axisW, along)), perp = A.len ? A.len(perpV) : Math.hypot(perpV[0], perpV[1], perpV[2]);
+      const soft = (s.kind === 'piston' ? pair(mod.softMinMaxExtension) : pair(mod.softMinMaxAngles)) || (s.soft && s.soft.length > 1 ? s.soft : null) || (s.hard && s.hard.length > 1 ? s.hard : [0, 0]);
+      const cur = num(s.kind === 'piston' ? mod.targetExtension : mod.targetAngle, soft[0]);   // where the craft was saved
+      const vmax = num(mod.traverseVelocity, s.tv && s.tv.length > 1 ? s.tv[1] : 0), vmin = s.tv && s.tv.length ? s.tv[0] : 0;
+      // gravity's pull along the axis (kN m for turning servos, kN for a piston) with the servo at x, the craft having been saved at cur
+      let gravityAt, load = 0, loadWorst = 0, unit = 'kN m', peakAt = cur;
+      if (s.kind === 'piston') {
+        const f = A.dot(F, axisW);
+        gravityAt = () => f;
+        load = Math.abs(f); loadWorst = weight; unit = 'kN';
+      } else {
+        gravityAt = (x) => A.dot(axisW, A.cross(rotAbout(arm, axisW, x - cur), F));
+        for (let a = soft[0]; a <= soft[1] + 1e-9; a += Math.max(0.5, (soft[1] - soft[0]) / 360)) { const tq = Math.abs(gravityAt(a)); if (tq > load) { load = tq; peakAt = a; } }
+        loadWorst = weight * perp;
       }
-      // inertia about the axis (rotation servo, hinge): the sum of m r^2 of the moving parts about the line through the servo along its axis, parts as points
+      // inertia about the axis (turning servos) and the mass (piston)
       let inertia = 0;
-      for (const j of seen) { const q = byIdx.get(j); if (!q) continue; const rr = A.sub(q.com, e.pos), a = A.dot(rr, axisW); const perpv = Math.hypot(rr[0] - a * axisW[0], rr[1] - a * axisW[1], rr[2] - a * axisW[2]); inertia += massOf(q) * perpv * perpv; }
-      const vmax = s.tv && s.tv.length > 1 ? s.tv[1] : 0, vmin = s.tv && s.tv.length ? s.tv[0] : 0;
-      const range = s.kind === 'piston' ? (s.soft && s.soft.length > 1 ? s.soft[1] - s.soft[0] : 0) : (s.soft && s.soft.length > 1 ? s.soft[1] - s.soft[0] : 0);
-      const power = s.base * s.motor * (vmax / (s.ref || vmax || 1));                // charge/s moving at the top rate
-      rows.push({
-        i: i, id: p.name, kind: s.kind, label: KIND[s.kind], motor: s.motor, load: load, unit: unit, margin: s.motor > 0 ? s.motor / Math.max(1e-9, load) : null, holds: load <= s.motor,
-        movingMass: m, lever: lever, parts: seen.size, vmax: vmax, vmin: vmin, range: range, traverseTime: vmax > 0 ? range / vmax : null,
-        spinUp: s.kind === 'piston' || inertia <= 0 ? null : (inertia * (vmax * Math.PI / 180)) / Math.max(1e-9, s.motor),           // s to reach the top rate at full motor torque
-        inertia: inertia, ec: power, ecTooltip: s.base * s.motor / (s.eff || 0.75), note: note, driveMass: s.perKN * s.motor,
-      });
+      for (const j of seen) { const q = byIdx.get(j); if (!q) continue; const rr = A.sub(q.com, e.pos), a = A.dot(rr, axisW); const pv = Math.hypot(rr[0] - a * axisW[0], rr[1] - a * axisW[1], rr[2] - a * axisW[2]); inertia += massOf(q) * (pv * pv + 0.1); }
+      const dr = drive(s, mod);
+      const range = soft[1] - soft[0];
+      const power = s.base * dr.T * (vmax / (s.ref || vmax || 1));                // charge/s moving at the top rate
+      const row = {
+        i: i, id: p.name, kind: s.kind, label: KIND[s.kind], axis: axisName, axisCraft: axisW, motor: dr.T, motorFull: s.motor, load: load, loadWorst: loadWorst, unit: unit, peakAt: peakAt,
+        margin: dr.T > 0 ? dr.T / Math.max(1e-9, load) : null, marginWorst: dr.T > 0 ? dr.T / Math.max(1e-9, loadWorst) : null, holds: load <= dr.T, holdsWorst: loadWorst <= dr.T,
+        movingMass: m, lever: perp, arm: arm, parts: seen.size, vmax: vmax, vmin: vmin, range: range, soft: soft, current: cur, drive: dr, inertia: inertia, gravityAt: gravityAt,
+        traverseTime: vmax > 0 ? range / vmax : null, ec: power, ecTooltip: s.base * s.motor * (dr.size) / (s.eff || 0.75), driveMass: s.perKN * s.motor, damping: dr.damping,
+      };
+      // a sweep end to end with the load, both ways
+      if (range > 0 && vmax > 0) { row.up = move(row, soft[0], soft[1]); row.back = move(row, soft[1], soft[0]); row.sweepTime = Math.max(row.up.time, row.back.time); row.sweepOk = row.up.settled && row.back.settled && !row.up.stalled && !row.back.stalled; row.sag = Math.max(Math.abs(row.up.sag), Math.abs(row.back.sag)); }
+      rows.push(row);
     });
-    return { ok: true, g: g, rows: rows };
+    return { ok: true, g: g, down: down, rows: rows };
   }
 
-  return { check: check };
+  return { check: check, move: move, drive: drive, AXV: AXV };
 });

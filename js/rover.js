@@ -134,6 +134,25 @@
     return { ok: true, climb: climb, descend: descend, side: side, height: h, wheelbase: Math.max(...xs) - Math.min(...xs), track: Math.max(...ys) - Math.min(...ys) };
   }
 
+  /** The wheels that carry a craft, in the order `wheelLoads` reports them: { i (part index), p, fd, base, motor, x, y, z (the ground contact, x forward, y right, z up, craft axes), hub }, plus the frame. */
+  function wheelPoints(craft, opts) {
+    opts = opts || {};
+    const model = Aero.build(craft, { forward: opts.forward, up: opts.up });
+    const f = model.f, u = model.u;
+    const dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+    const r = [f[1] * u[2] - f[2] * u[1], f[2] * u[0] - f[0] * u[2], f[0] * u[1] - f[1] * u[0]];
+    const pts = [];
+    craft.parts.forEach((p, i) => {
+      const fd = p.db && FD.parts[p.db.id];
+      if (!fd || !fd.wheel) return;
+      const base = fd.wheel.find((w) => w.kind === 'base'), motor = fd.wheel.find((w) => w.kind === 'motor');
+      if (!base || !base.radius) return;
+      if (!motor && /LEG/i.test(String(base.type || ''))) return;
+      pts.push({ i: i, p: p, fd: fd, base: base, motor: motor || null, x: dot(p.pos, f), y: dot(p.pos, r), z: dot(p.pos, u) - base.radius, hub: dot(p.pos, u) });
+    });
+    return { model: model, f: f, u: u, r: r, pts: pts };
+  }
+
   /** How the weight is carried by the wheels, from the positions of the wheels and the centre of mass (statics on the contact plane; the springs of the suspension are not
    *  followed, so this is the load of wheels that sit level). Returns a function loads(deg) -> the normal force on each wheel (kN, in the order of `wheels`) for a craft of weight
    *  W (kN) climbing a slope of deg degrees: the weight across the slope is W cos(deg) and the pull down the slope at the height of the centre of mass moves load to the rear wheels.
@@ -434,5 +453,5 @@
 
   const bodies = () => Land.bodies().filter((n) => { const b = Land.body(n); return b && b.hasSlope; });
 
-  return { refine: refine, tipping: tipping, plan: plan, vehicle: vehicle, minSlope: minSlope, reachable: reachable, field: field, bodies: bodies, MODES: MODES };
+  return { wheelPoints: wheelPoints, wheelLoads: wheelLoads, refine: refine, tipping: tipping, plan: plan, vehicle: vehicle, minSlope: minSlope, reachable: reachable, field: field, bodies: bodies, MODES: MODES };
 });

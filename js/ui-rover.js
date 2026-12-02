@@ -10,6 +10,7 @@
   const Land = window.KSPLanding;
   const Craft = window.KSPCraft;
   const Rover = window.KSPRover;
+  const Ch = window.KSPChassis;
   const h = App.h;
 
   const field = (label, el) => h('div', { class: 'field' }, h('label', { text: label }), el);
@@ -204,6 +205,31 @@
           h('div', { class: 'row' }, field('Rover antenna power (own, m)', num((s.link && s.link.power) || 5e5, (v) => { s.link = { power: Math.max(1e3, v || 5e5) }; App.saveState(); }, { size: 10, label: 'rover antenna power' })), go, prog),
           box,
           h('p', { class: 'hint' }, 'Twelve points along the route, each a landed rover with the antenna power above, against the relays and ground stations of the Scenario tab over about one rotation of the body. Stock CommNet has no terrain blocking, only the body itself, so a point in a deep crater is not shadowed here (a mod may do that).')));
+      }
+      // ---- wheels: suspension, steering and brakes (js/chassis.js) ----------------------------------------------------------------
+      if (entry && Ch) {
+        let an = null;
+        try { an = Ch.analyse(Craft.parseCraft(entry.text), App.world.index.get(s.body) || { gm: 6.5138398e10, radius: 200000 }, { slope: s.ch.slope }); } catch (e) { an = { ok: false, reason: e.message }; }
+        if (an && an.ok) {
+          const C = s.ch, cc = () => { App.saveState(); render(); };
+          const bump = an.bump(C.bump, C.speed), worst = bump.reduce((a, b) => (b.total / b.travel > a.total / a.travel ? b : a), bump[0] || { total: 0, travel: 1 });
+          const br = an.braking(C.speed, C.descent, C.brake === null ? undefined : C.brake);
+          parts.push(h('div', { class: 'card' }, h('h3', {}, 'Wheels: suspension, steering and brakes'),
+            h('div', { class: 'row' }, field('Slope under the wheels °', num(C.slope, (v) => { C.slope = Math.max(0, Math.min(60, v || 0)); cc(); }, { size: 4, label: 'slope for the wheel loads' })),
+              field('Speed m/s', num(C.speed, (v) => { C.speed = Math.max(0.5, v || 5); cc(); }, { size: 4, label: 'speed' })), field('Step in the ground m', num(C.bump, (v) => { C.bump = Math.max(0.02, v || 0.3); cc(); }, { size: 4, label: 'step height' })),
+              field('Brake slider % (blank: as saved)', num(C.brake, (v) => { C.brake = v === null ? null : Math.max(0, Math.min(200, v)); cc(); }, { size: 4, label: 'brake slider' })), field('Downhill slope for braking °', num(C.descent, (v) => { C.descent = Math.max(-45, Math.min(45, v || 0)); cc(); }, { size: 4, label: 'downhill slope' }))),
+            h('div', { class: 'scroll' }, h('table', {}, h('thead', {}, h('tr', {}, ['Wheel', 'Load kN', 'Spring kN/m', 'Damper kN s/m', 'Sag cm of travel', 'Rate Hz', 'Damping ratio', 'Step: compression cm', 'Steers', 'Brake kN m'].map((t) => h('th', { text: t })))),
+              h('tbody', {}, an.wheels.map((w, k) => { const bp = bump[an.wheels.filter((q) => q.susp).indexOf(w)]; return h('tr', { class: bp && bp.bottoms ? 'bad' : '' }, [w.name, f1(w.load), w.susp ? f0(w.susp.k) : '–', w.susp ? f1(w.susp.c) : '–', w.susp ? f1(w.susp.sag * 100) + ' of ' + f0(w.susp.travel * 100) : '–', w.susp ? f1(w.susp.fn) : '–', w.susp ? f1(w.susp.zeta) : '–',
+                bp ? f1(bp.total * 100) + (bp.bottoms ? ' (bottoms out)' : '') : '–', w.steer ? 'up to ' + f0(w.steer.range || 30) + '°' : w.steerOff ? 'switched off' : 'no', w.brake ? f1(w.brake.torque * (w.brake.slider / 100)) + ' (' + w.brake.slider + '%)' : '–'].map((x) => h('td', { text: x }))); })))),
+            h('table', {}, h('tbody', {}, [
+              an.minRadius !== undefined ? ['Turning circle (radius, at a crawl)', f1(an.minRadius) + ' m on the inside axle, ' + f1(an.minRadius + an.track / 2) + ' m for the outer wheel; wheelbase ' + f1(an.wheelbase) + ' m, track ' + f1(an.track) + ' m. ' + (an.steerNote || '')] : ['Steering', 'No steering wheels (or all switched off).'],
+              an.turnTable ? ['Turn radius by speed', an.turnTable.map((t) => t.v + ' m/s: ' + f1(t.angle) + '° → ' + (isFinite(t.radius) ? f1(t.radius) + ' m' : 'straight')).join('; ') + '. The game cuts the steering angle with the speed (autoSteeringAdjust).'] : null,
+              an.turnTable ? ['Fastest full-lock turn', f1(an.fullLockSpeed) + ' m/s before it slides or rolls (sideways grip ' + f1(an.turnLimit) + ' m/s², from the friction and the height of the centre of mass)'] : null,
+              an.hasBrakes ? ['Braking from ' + f1(C.speed) + ' m/s', f1(br.decel) + ' m/s² (' + f1(br.force) + ' kN of ' + (br.gripLimited ? 'grip' : 'brake') + '), stops in ' + f0(br.distance) + ' m / ' + f1(br.time) + ' s' + (C.descent ? ' on ' + C.descent + '° downhill' : '')] : ['Brakes', 'No wheel has brakes.'],
+              ['Step of ' + f1(C.bump * 100) + ' cm at ' + f1(C.speed) + ' m/s', worst && worst.total ? 'worst wheel compresses ' + f1(worst.total * 100) + ' cm of ' + f1(worst.travel * 100) + ' cm' + (worst.bottoms ? ': it bottoms out' : ' (does not bottom out)') + '; the chassis feels up to ' + f1(worst.accel) + ' g' : 'no suspension'],
+            ].filter(Boolean).map((r) => h('tr', {}, h('th', { text: r[0] }), h('td', { text: r[1] }))))),
+            h('p', { class: 'hint', text: 'Read from the code of the game: the spring rate is springRatio × the weight the wheel carries (× 3 above 1.5 g), the damper the square root of spring × damperRatio × a fudge that grows with vessel mass, the steering angle falls with speed along the curve the part file gives and the wheels turn about the line of the wheels that do not steer, brake torque is maxBrakeTorque × the slider. The loads come from the wheel positions and the centre of mass. Not modelled: how the wheel collider of Unity applies its target position (the sag is the static W/k), the wheel mass, tyre slip beyond the friction peak, and the automatic tweak of the spring and damper sliders (the saved values are used). Not compared with a drive in the game.' })));
+        } else if (an && an.reason) parts.push(h('div', { class: 'status bad', text: an.reason }));
       }
       const TR = window.KSPTerrain, Pqs = window.KSPPqs;
       if (TR && Pqs) {

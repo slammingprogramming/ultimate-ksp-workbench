@@ -327,6 +327,13 @@ async function main() {
     assert.ok(!/\bnull\b|\bundefined\b|NaN/.test(await page.innerText('#tab-flight')), 'aircraft tab shows no null/undefined/NaN');
     step('aircraft: staged ascent, entry, landing');
 
+    // the route planner card: plan a flight with the imported craft (a rocket cannot fly level, so any verdict will do, but it must be said in words)
+    assert.match(await page.innerText('#tab-flight'), /Route planner: take-off, flight and landing on Kerbin/);
+    await page.click('#tab-flight button:has-text("Plan the flight")');
+    await page.waitForSelector('#tab-flight .status:has-text("Planned in"), #tab-flight .status.bad:has-text("No plan")', { timeout: 60000 });
+    assert.ok(!/\bnull\b|\bundefined\b|NaN/.test(await page.innerText('#tab-flight')), 'route planner shows no null/undefined/NaN');
+    step('aircraft: route planner');
+
     await page.click('#tabbtn-rover');
     await page.waitForSelector('#tab-rover >> text=Fastest', { timeout: 30000 });
     assert.ok(!/\bnull\b|\bundefined\b|NaN/.test(await page.innerText('#tab-rover')), 'rover tab shows no null/undefined/NaN');

@@ -118,5 +118,96 @@
     return { reached: false, withinSpeed: false, speed: Math.hypot(vx, vy), time: t, dist: Math.hypot(x, y), path: path, reason: 'does not come together in 120 s (the closing speed is too low for the offset)' };
   }
 
-  return { spec: spec, ports: ports, compatible: compatible, pull: pull, turn: turn, contact: contact, tolerances: tolerances, approach: approach, DEFAULTS: DEFAULTS };
+  /**
+   * Mass, centre of mass, moment of inertia and the port's lever of a vessel, from its parts. parts: [{ pos: [x, y, z], mass }], port: { pos, axis } (craft axes). The inertia
+   * is about the centre of mass for a turn across the port axis (the mean of the two perpendicular axes, parts as points plus a 0.25 m ball each); arm is the distance from the
+   * centre of mass to the port along its axis (positive when the port is in front of the centre of mass).
+   */
+  function body(parts, port) {
+    let m = 0; const c = [0, 0, 0];
+    for (const q of parts) { m += q.mass; for (let k = 0; k < 3; k++) c[k] += q.pos[k] * q.mass; }
+    if (m <= 0) return { mass: 0, inertia: 0, arm: 0 };
+    for (let k = 0; k < 3; k++) c[k] /= m;
+    const ax = port.axis, n = Math.hypot(ax[0], ax[1], ax[2]) || 1, u = [ax[0] / n, ax[1] / n, ax[2] / n];
+    let I = 0;
+    for (const q of parts) {
+      const r = [q.pos[0] - c[0], q.pos[1] - c[1], q.pos[2] - c[2]];
+      const along = r[0] * u[0] + r[1] * u[1] + r[2] * u[2];
+      const perp2 = r[0] * r[0] + r[1] * r[1] + r[2] * r[2] - along * along;
+      I += q.mass * (0.5 * perp2 + along * along + 0.4 * 0.25 * 0.25);
+    }
+    const pr = [port.pos[0] - c[0], port.pos[1] - c[1], port.pos[2] - c[2]];
+    return { mass: m, inertia: I, arm: pr[0] * u[0] + pr[1] * u[1] + pr[2] * u[2], com: c };
+  }
+
+  /**
+   * Both vessels in a plane, with the game's magnet force AND alignment torque (ModuleDockingNode acquire state), integrated every 2 ms. vA, vB: { mass (t), inertia (t m2),
+   * arm (m, centre of mass to the port along the port axis) }. opts: lateral (m, offset of the nodes across the axis when they enter 0.5 m), angle (deg the target's port is off
+   * square), closing (m/s towards each other), spinA, spinB (deg/s), tweak (magnet strength %, the game's slider goes 0..200), dt, tmax.
+   * The run ends when the capture test passes (nodes inside the capture range, facing dot above the limit and, for ports on different vessels, relative speed at most the limit),
+   * when the nodes leave the reach of the magnets again, or after tmax. Returns { captured, reason, time, dist, angle (deg at the end), speed, minDist, path }.
+   * Not modelled: the solid contact of the two port faces (the vessels pass through each other here), your own RCS and any hold of attitude.
+   */
+  function simulate(a, vA, vB, opts) {
+    opts = opts || {};
+    const sp = Object.assign({}, a);
+    if (opts.tweak !== undefined) sp.acquireForceTweak = opts.tweak;
+    const twA = sp.acquireForceTweak * 0.01, twB = (opts.tweakB === undefined ? sp.acquireForceTweak : opts.tweakB) * 0.01, R = sp.acquireRange, dt = opts.dt || 0.002, tmax = opts.tmax || 120;
+    const mA = vA.mass, mB = vB.mass, IA = Math.max(vA.inertia, 1e-3), IB = Math.max(vB.inertia, 1e-3), armA = vA.arm || 0, armB = vB.arm || 0;
+    // A sits at the origin facing +x (angle 0); B faces back at it (angle pi + error)
+    let thA = 0, thB = Math.PI + (opts.angle || 0) * DEG, wA = (opts.spinA || 0) * DEG, wB = (opts.spinB || 0) * DEG;
+    const lat = Math.min(opts.lateral || 0, R * 0.999), x0 = Math.sqrt(R * R - lat * lat);
+    const A = [0, 0, 0, 0], B = [0, 0, 0, 0];                                    // x, y, vx, vy of each centre of mass
+    const f = (th) => [Math.cos(th), Math.sin(th)];
+    const uA0 = f(thA), uB0 = f(thB);
+    const pa0 = [A[0] + armA * uA0[0], A[1] + armA * uA0[1]];
+    B[0] = pa0[0] + x0 - armB * uB0[0]; B[1] = pa0[1] + lat - armB * uB0[1]; B[2] = -(opts.closing === undefined ? 0.1 : opts.closing);
+    let t = 0, minD = Infinity, i = 0, atMin = { speed: 0, angle: 0 };
+    const path = [];
+    while (t < tmax) {
+      const uA = f(thA), uB = f(thB);
+      const pa = [A[0] + armA * uA[0], A[1] + armA * uA[1]], pb = [B[0] + armB * uB[0], B[1] + armB * uB[1]];
+      const dx = pb[0] - pa[0], dy = pb[1] - pa[1], d = Math.hypot(dx, dy);
+      const dotF = -(uA[0] * uB[0] + uA[1] * uB[1]);                           // dot(a.forward, -b.forward)
+      const angDeg = Math.acos(Math.max(-1, Math.min(1, dotF))) / DEG;
+      const va = [A[2] - wA * armA * uA[1], A[3] + wA * armA * uA[0]], vb = [B[2] - wB * armB * uB[1], B[3] + wB * armB * uB[0]];
+      const rel = Math.hypot(vb[0] - va[0], vb[1] - va[1]);
+      if (d < minD) { minD = d; atMin = { speed: rel, angle: angDeg }; }
+      if (i % 50 === 0 && path.length < 600) path.push([t, d, rel, angDeg]);
+      if (d < sp.captureRange && dotF > sp.captureMinFwdDot && rel <= sp.captureMaxRvel) {
+        return { captured: true, time: t, dist: d, angle: angDeg, speed: rel, minDist: minD, path: path, reason: 'captures after ' + t.toFixed(1) + ' s at ' + rel.toFixed(2) + ' m/s and ' + angDeg.toFixed(1) + '° off square' };
+      }
+      if (d > R && t > 0.05 && (dx * (B[2] - A[2]) + dy * (B[3] - A[3])) > 0) {
+        return { captured: false, time: t, dist: d, angle: angDeg, speed: rel, minDist: minD, path: path,
+          atMin: atMin, reason: minD < sp.captureRange ? 'comes within ' + (minD * 100).toFixed(1) + ' cm, but at ' + atMin.speed.toFixed(2) + ' m/s and ' + atMin.angle.toFixed(1) + '° off square there (outside the limits), and leaves the reach of the magnets'
+            : 'closes to ' + (minD * 100).toFixed(0) + ' cm only, not the ' + (sp.captureRange * 100).toFixed(0) + ' cm of capture, and leaves the reach of the magnets' };
+      }
+      if (d <= R) {
+        // force on A toward B's node, equal and opposite on B, each applied at its port; the torque turns each port to face the other
+        // each port's own module applies its own force with its own slider setting (twA on A, twB on B)
+        const q = 1 / Math.max(d * d, 0.05);
+        const FAx = dx * sp.acquireForce * 0.5 * twA * q, FAy = dy * sp.acquireForce * 0.5 * twA * q;
+        const FBx = -dx * sp.acquireForce * 0.5 * twB * q, FBy = -dy * sp.acquireForce * 0.5 * twB * q;
+        const crossAB = uA[0] * (-uB[1]) - uA[1] * (-uB[0]);
+        const TA = sp.acquireTorque * 0.5 * twA * q * crossAB, TB = -sp.acquireTorque * 0.5 * twB * q * crossAB;
+        A[2] += (FAx / mA) * dt; A[3] += (FAy / mA) * dt; B[2] += (FBx / mB) * dt; B[3] += (FBy / mB) * dt;
+        wA += ((armA * uA[0]) * FAy - (armA * uA[1]) * FAx + TA) / IA * dt;
+        wB += ((armB * uB[0]) * FBy - (armB * uB[1]) * FBx + TB) / IB * dt;
+      }
+      A[0] += A[2] * dt; A[1] += A[3] * dt; B[0] += B[2] * dt; B[1] += B[3] * dt; thA += wA * dt; thB += wB * dt; t += dt; i++;
+    }
+    return { captured: false, time: t, dist: minD, angle: 0, speed: 0, minDist: minD, path: path, reason: 'does not capture within ' + tmax + ' s' };
+  }
+
+  /** The magnet strengths (the game's slider, 0..200 % in steps of 5) that capture in the given state: { good: [...], best } (best = the capture with the lowest relative speed). */
+  function tweakRange(a, vA, vB, opts) {
+    const good = []; let best = null;
+    for (let tw = 5; tw <= 200; tw += 5) {
+      const r = simulate(a, vA, vB, Object.assign({}, opts, { tweak: tw }));
+      if (r.captured) { good.push(tw); if (!best || r.speed < best.speed) best = { tweak: tw, speed: r.speed, time: r.time }; }
+    }
+    return { good: good, best: best };
+  }
+
+  return { spec: spec, ports: ports, compatible: compatible, pull: pull, turn: turn, contact: contact, tolerances: tolerances, approach: approach, body: body, simulate: simulate, tweakRange: tweakRange, DEFAULTS: DEFAULTS };
 });

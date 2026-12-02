@@ -11,6 +11,7 @@
   const Dk = window.KSPDocking;
   const CD = window.KSPCareerData;
   const Craft = window.KSPCraft;
+  const Aero = window.KSPAero;
   const h = App.h;
   const ms = (v) => v.toFixed(v < 10 ? 1 : 0) + ' m/s';
 
@@ -114,7 +115,8 @@
         h('p', { class: 'hint', text: 'The rules of the game for ports (ModuleDockingNode): two ports mate when their sizes are equal; the magnets act inside 0.5 m and 45° of facing; the port captures inside 6 cm, within 3.6° and at 0.3 m/s or less. Pick the two ports, the masses and the state of the final approach.' }),
         h('div', { class: 'row' }, ...side('a', 'mA', 'craftA', 'Chaser'), ...side('b', 'mB', 'craftB', 'Target')),
         h('div', { class: 'row' }, field('Gap between the nodes m', numIn('lateral', 'Distance between the port nodes', 6)), field('Angle off square °', numIn('angle', 'Angle between the ports', 5)), field('Roll error °', numIn('roll', 'Roll error', 5)),
-          field('Relative speed m/s', numIn('speed', 'Relative speed', 5)), field('Closing speed at 0.5 m m/s', numIn('closing', 'Closing speed', 5))))];
+          field('Relative speed m/s', numIn('speed', 'Relative speed', 5)), field('Closing speed at 0.5 m m/s', numIn('closing', 'Closing speed', 5)),
+          field('Magnet strength % (0 to 200)', numIn('tweak', 'Magnet strength of the chaser port, the Docking Acquire Force slider', 5))))];
       if (!a || !b) { dockBox.replaceChildren(...parts); return; }
       const c = Dk.contact(a, b, { dist: D.lateral, angle: D.angle, roll: D.roll, speed: D.speed });
       const tol = Dk.tolerances(a);
@@ -124,12 +126,40 @@
         table(['Check', 'Value', 'Limit', 'Pass'], c.acquire.checks.map((x) => ({ cells: ['Magnets: ' + x.name.toLowerCase(), fmt(x.value, x.unit), fmt(x.limit, x.unit), chk(x)] }))
           .concat(c.capture.checks.map((x) => ({ cells: ['Capture: ' + x.name.toLowerCase(), fmt(x.value, x.unit), fmt(x.limit, x.unit), chk(x)] })))),
         h('p', { text: 'The magnets ' + (c.acquire.ok ? 'take hold' : 'do not take hold') + '; the port ' + (c.capture.ok ? 'captures.' : 'does not capture yet.') + ' Capture needs the nodes within ' + (tol.lateral * 100).toFixed(0) + ' cm, within ' + tol.angle.toFixed(1) + '° of square and at ' + tol.speed + ' m/s or less.' })));
-      const F2 = (d) => Dk.pull(a, d);
-      const ap = Dk.approach(a, D.mA, D.mB, { lateral: D.lateral, closing: D.closing });
+      const aT = Object.assign({}, a, { acquireForceTweak: D.tweak });
+      const F2 = (d) => Dk.pull(aT, d);
+      const ap = Dk.approach(aT, D.mA, D.mB, { lateral: D.lateral, closing: D.closing });
       parts.push(h('div', { class: 'card' }, h('h3', { text: 'The pull of the magnets' }),
         table(['Gap', 'Pull on each vessel', 'Acceleration of one against the other'], [0.5, 0.35, 0.22, 0.1, 0.06].map((d) => ({ cells: [(d * 100).toFixed(0) + ' cm', F2(d).toFixed(2) + ' kN', (F2(d) * (1 / D.mA + 1 / D.mB)).toFixed(2) + ' m/s²'] }))),
         h('p', { text: 'From the edge of the reach of the magnets at ' + D.closing + ' m/s with a gap of ' + D.lateral + ' m the vessels ' + ap.reason + '.' }),
-        h('p', { class: 'hint', text: 'From the code of the game: the pull is acquireForce × 0.5 × d / max(d², 0.05) kN on each vessel (strongest near 22 cm), with no damping. The contact between the port faces, your own RCS and the alignment torque are not modelled, so a speed above the limit means "light vessels get pulled in hard" and is a reason to come in slowly, not proof that the game fails to dock. Not compared with a docking in the game.' })));
+        h('p', { class: 'hint', text: 'From the code of the game: the pull is acquireForce × 0.5 × d / max(d², 0.05) kN on each vessel (strongest near 22 cm), with no damping. The contact between the port faces and your own RCS are not modelled (the card below adds the alignment torque), so a speed above the limit means "light vessels get pulled in hard" and is a reason to come in slowly, not proof that the game fails to dock. Not compared with a docking in the game.' })));
+      // the last half metre with force AND torque: the mass, inertia and lever come from the craft when one is picked
+      const vessel = (ckey, pkey, mass) => {
+        const cr = crafts.find((c) => String(c.id) === String(D[ckey]));
+        if (cr && Aero) {
+          try {
+            const cp = Craft.parseCraft(cr.text), model = Aero.build(cp, {});
+            const e = model.parts.find((q) => q.p.db && q.p.db.id === D[pkey]);
+            if (e) {
+              const body = Dk.body(model.parts.map((q) => ({ pos: q.com, mass: q.dry + Object.keys(q.res).reduce((t, k) => t + q.res[k], 0) })), { pos: e.pos, axis: Aero.rot(e.q, [0, 1, 0]) });
+              if (body.mass > 0) return { mass: body.mass, inertia: body.inertia, arm: body.arm, fromCraft: true };
+            }
+          } catch (err) { /* fall back to the numbers */ }
+        }
+        return { mass: mass, inertia: mass * D.spread * D.spread * 0.25, arm: D.lever, fromCraft: false };
+      };
+      const vA = vessel('craftA', 'a', D.mA), vB = vessel('craftB', 'b', D.mB);
+      const sim = Dk.simulate(a, vA, vB, { lateral: D.lateral, angle: D.angle, closing: D.closing, tweak: D.tweak });
+      const sweep = Dk.tweakRange(a, vA, vB, { lateral: D.lateral, angle: D.angle, closing: D.closing });
+      const speeds = [0.05, 0.1, 0.2, 0.3, 0.5].map((c) => { const r = Dk.simulate(a, vA, vB, { lateral: D.lateral, angle: D.angle, closing: c, tweak: D.tweak }); return { cells: [c + ' m/s', r.captured ? 'captures' : 'no capture', r.captured ? r.speed.toFixed(2) + ' m/s' : (r.atMin ? r.atMin.speed.toFixed(2) + ' m/s at ' + (r.minDist * 100).toFixed(1) + ' cm' : '-'), r.captured ? r.angle.toFixed(1) + '°' : (r.atMin ? r.atMin.angle.toFixed(1) + '°' : '-')] }; });
+      parts.push(h('div', { class: 'card' }, h('h3', { text: 'The last half metre: magnets and alignment torque' }),
+        h('p', { text: 'With the magnets at ' + D.tweak + '%, a closing speed of ' + D.closing + ' m/s, a gap of ' + D.lateral + ' m and ' + D.angle + '° off square, the ports ' + sim.reason + '.' }),
+        h('p', { class: sweep.good.length ? '' : 'hint', text: sweep.good.length
+          ? 'Magnet strengths (the "Docking Acquire Force" slider on the port, 0 to 200%) that capture in this state: ' + (sweep.good.length > 6 ? sweep.good[0] + '% to ' + sweep.good[sweep.good.length - 1] + '%' : sweep.good.join('%, ') + '%') + '; the gentlest capture (' + sweep.best.speed.toFixed(2) + ' m/s) is at ' + sweep.best.tweak + '%.'
+          : 'No setting of the magnet slider (5 to 200%) captures in this state: line the ports up better or close more slowly.' }),
+        table(['Closing speed', 'Result', 'Relative speed there', 'Angle there'], speeds),
+        h('p', { class: 'hint', text: 'Mass ' + vA.mass.toFixed(1) + ' t, inertia ' + vA.inertia.toFixed(1) + ' t m² and port lever ' + vA.arm.toFixed(1) + ' m (chaser); ' + vB.mass.toFixed(1) + ' t, ' + vB.inertia.toFixed(1) + ' t m², ' + vB.arm.toFixed(1) + ' m (target)' + (vA.fromCraft && vB.fromCraft ? ', from the crafts' : '; pick crafts above for the real inertia and lever (without them: lever ' + D.lever + ' m, radius of spread ' + D.spread + ' m)') +
+          '. The port\'s own slider scales the force and the torque of the magnets (acquireForceTweak, shown in the game as "Docking Acquire Force", 0 to 200% in steps of 5, saved with the craft); turn it down for light vessels. Planar, the magnets only: no RCS, no solid faces, and the game\'s own rigid-body physics (part joints) is not simulated. Not compared with a docking in the game.' })));
       dockBox.replaceChildren(...parts);
     }
     render();

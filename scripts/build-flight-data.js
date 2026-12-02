@@ -116,7 +116,7 @@ for (const f of files) {
     }
     const bl = num(kv(n, 'bodyLiftMultiplier'));
     if (bl !== undefined) rec.bodyLift = bl;
-    const lifts = [], intakes = [], jets = [], rotors = [], wheels = [], docks = [], servos = [], susp = [];
+    const lifts = [], intakes = [], jets = [], rotors = [], wheels = [], docks = [], servos = [], susp = [], steer = [], brakes = [];
     for (const m of kids(n, 'MODULE')) {
       const mn = kv(m, 'name');
       if (mn === 'ModuleLiftingSurface' || mn === 'ModuleControlSurface' || mn === 'ModuleAeroSurface') {
@@ -171,7 +171,14 @@ for (const f of files) {
           hard: two('hardMinMaxLimits'), soft: two('softMinMaxAngles').length ? two('softMinMaxAngles') : two('softMinMaxExtension'), eff: num(kv(m, 'efficiency'), 0.75), base: num(kv(m, 'baseResourceConsumptionRate')),
           ref: num(kv(m, 'referenceConsumptionVelocity')), perKN: num(kv(m, 'motorizedMassPerKN')), servoMass: num(kv(m, 'servoMass')), cmScale: num(kv(m, 'connectedMassScale')), axis: kv(m, 'mainAxis') || undefined, top: kv(m, 'servoAttachNodes') || undefined });
       } else if (mn === 'ModuleWheelSuspension') {
-        susp.push({ dist: num(kv(m, 'suspensionDistance')), offset: num(kv(m, 'suspensionOffset')), spring: num(kv(m, 'springRatio')), damper: num(kv(m, 'damperRatio')), target: num(kv(m, 'targetPosition')), maxTravel: num(kv(m, 'suspensionDistance')) });
+        susp.push({ dist: num(kv(m, 'suspensionDistance')), offset: num(kv(m, 'suspensionOffset')), spring: num(kv(m, 'springRatio')), damper: num(kv(m, 'damperRatio')), target: num(kv(m, 'targetPosition')), maxTravel: num(kv(m, 'suspensionDistance')),
+          maxLoad: num(kv(m, 'maximumLoad')), boost: num(kv(m, 'boostRatio')), distributed: /true/i.test(kv(m, 'useDistributedMass') || '') || undefined });
+      } else if (mn === 'ModuleWheelSteering') {
+        // steeringRange: the most the wheel turns (deg); steeringMaxAngleCurve: the share of that allowed at a speed (m/s) when autoSteeringAdjust is on; the key lines can carry tangents
+        const curveOf = (name) => { const c = kid(m, name); return c ? c.vals.filter((v) => v[0] === 'key').map((v) => v[1].split('//')[0].trim().split(/\s+/).map((x) => r6(+x)).slice(0, 2)).filter((k) => k.length === 2 && k.every(isFinite)) : undefined; };
+        steer.push({ range: num(kv(m, 'steeringRange')), response: num(kv(m, 'steeringResponse')), auto: !/false/i.test(kv(m, 'autoSteeringAdjust') || 'true'), maxAngle: curveOf('steeringMaxAngleCurve'), curve: curveOf('steeringCurve') });
+      } else if (mn === 'ModuleWheelBrakes') {
+        brakes.push({ torque: num(kv(m, 'maxBrakeTorque')), response: num(kv(m, 'brakeResponse')) });
       } else if (mn === 'ModuleWheelBase') {
         wheels.push({ kind: 'base', radius: num(kv(m, 'radius')), mass: num(kv(m, 'mass')), friction: num(kv(m, 'frictionModel')), grip: num(kv(m, 'gripMult')), peak: num(kv(m, 'frictionPeak')), limit: num(kv(m, 'frictionLimit')), adherent: num(kv(m, 'frictionAdherent')), peakStart: num(kv(m, 'peakStart')), limitStart: num(kv(m, 'limitStart')), type: kv(m, 'wheelType') });
       }
@@ -200,6 +207,8 @@ for (const f of files) {
     if (docks.length) rec.dock = docks;
     if (servos.length) rec.servo = servos;
     if (susp.length) rec.susp = susp;
+    if (steer.length) rec.steer = steer;
+    if (brakes.length) rec.brake = brakes;
     parts[id] = rec;
   }
 }
