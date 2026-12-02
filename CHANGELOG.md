@@ -5,6 +5,7 @@ All notable changes to KSP CommNet Workbench. Versions follow [Semantic Versioni
 ## [Unreleased]
 
 ### Added
+- **Landing tab:** with the terrain pack loaded, the details of a region show the exact slope statistics and the share of ground within your landing and staying tilts.
 - **Mission files tab** (`js/missionfile.js`): reads a Making History `persistent.mission` (also the stock ESA ones): the steps in order with every test in words, the vessels with their build rules and allowed parts, the score on offer, and a check of your imported rockets against the rules. The mission's logic is not run. See docs/mission-files.md.
 - **Rendezvous tab** (`js/rendezvous.js`): phase angle, plane-change burn at the nodes, phasing orbit for 1 to 6 laps, the cheapest intercept over a Lambert search, and the final approach. See docs/rendezvous.md.
 - **Heat tab** (`js/heat.js`, generated `js/heat-data.js`): the game's core-heat rules for drills, converters and RTGs (read from its code), where the core settles with N radiators, the output at that temperature, the fewest radiators that hold the goal, warm-up time. The radiator's own radiation into space is not modelled. See docs/heat.md.

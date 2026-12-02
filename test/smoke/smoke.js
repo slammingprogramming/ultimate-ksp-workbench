@@ -256,6 +256,13 @@ async function main() {
     assert.match(await page.innerText('#tab-landing'), /Surface rocks/);
     assert.match(await page.innerText('#tab-landing'), /Seismometer: which crashes to plan/);
     step('landing sites');
+    // with a terrain pack made from the game (KSP_TERRAIN_PACK=<file>), the region details gain the exact ground
+    if (process.env.KSP_TERRAIN_PACK) {
+      await page.setInputFiles('#tab-landing input[aria-label="terrain pack file"]', process.env.KSP_TERRAIN_PACK);
+      await page.waitForSelector('#tab-landing >> text=Exact ground in this region', { timeout: 60000 });
+      assert.ok(!/NaN|undefined/.test(await page.innerText('#tab-landing')), 'exact landing details show no NaN');
+      step('landing: exact ground (terrain pack)');
+    }
 
     // Network plan: the example sites, a short look-ahead, one generated stage
     await page.click('#tabbtn-netplan');

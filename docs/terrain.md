@@ -49,6 +49,7 @@ Load `terrain/terrain.pack` (about 13 MB) in the **Exact terrain** card of the R
 * **Rover routes:** "Ground at a point (exact)" gives the height and the slope over 10 m and 100 m at any latitude and longitude. "The route on the exact ground" walks the planned
   route in steps (every 10 m, or coarser on a very long route), counts the steps steeper than your limit, gives the climb and descent over the real hills and craters, and lists the
   steepest spots so the waypoints can be nudged. The route itself is still planned over the 128 x 64 cell grid.
+* **Landing:** the details of a picked region gain "Exact ground in this region": a 14 x 14 sample of the region, the slope over 10 m (half and 90 % of the ground) and the share within your landing and staying tilts. The pack card is on the Landing tab too.
 * **Resources:** the exact biome map, which the ore seed needs (see [resources](resources.md)).
 
 Moving the whole route planner onto the exact ground (a path search at metre scale) is the next step. It needs a coarse-to-fine search, because a whole world is far too large to

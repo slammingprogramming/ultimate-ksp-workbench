@@ -155,7 +155,7 @@
       const legend = h('div', { class: 'row legend' }, biomeList.map((b) => h('span', { class: 'chip' }, h('span', { style: 'display:inline-block;width:0.9em;height:0.9em;margin-right:0.3em;vertical-align:-0.1em;background:rgb(' + b.rgb.join(',') + ')' }), b.name + ' ' + Math.round(b.share * 100) + '%')));
 
       out.replaceChildren(controls, results, h('div', { class: 'card' }, h('h3', { text: s.body + ': ' + biomeList.length + ' biomes' }),
-        h('p', { class: 'hint', text: 'Every biome is its own science subject, so each experiment pays again in each biome (see the Career tab for the values). Cells outside your filters are dimmed; pink circles are the candidates; the black square is the region you picked.' }), cv, legend), info, notes(body));
+        h('p', { class: 'hint', text: 'Every biome is its own science subject, so each experiment pays again in each biome (see the Career tab for the values). Cells outside your filters are dimmed; pink circles are the candidates; the black square is the region you picked.' }), cv, legend), info, window.KSPTerrain ? window.KSPTerrain.card() : h('span'), notes(body));
       draw(); renderResults();
       const open = s.open || (s.open = {});
       for (const d of out.querySelectorAll('details')) {
@@ -172,6 +172,7 @@
       };
     }
     const changed = () => { App.saveState(); render(); };
+    if (window.KSPTerrain) window.KSPTerrain.onChange(() => { try { render(); } catch (e) { /* torn down */ } });
 
     function notes(body) {
       return h('details', { class: 'card' }, h('summary', { text: 'How far to trust the numbers' }),
@@ -198,6 +199,21 @@
       h('p', {}, h('button', { class: 'btn small', type: 'button', onclick: () => { s.near = { lat: pos.lat, lon: pos.lon }; changed(); } }, 'Use as reference point')),
       h('p', { text: 'Biome ' + biome + (body.bio2[i] !== body.bio[i] ? ' (and ' + body.biomes[body.bio2[i]] + ')' : '') + (body.hasHeight ? '; map height ' + fmt(body.hMean[i]) + ' m; relief ' + fmt(body.relief[i] * 32) + ' m; slope half of the ground under ' + fmt(sl.q50, 1) + '°, 90% under ' + fmt(sl.q90, 1) + '°.' : '; no height map for this body.') }),
       body.hasHeight ? h('p', { text: 'Share of the ground within ' + s.landTilt + '° (landing): ' + pct(Land.flatShare(sl, s.landTilt)) + '; within ' + s.stayTilt + '° (staying): ' + pct(Land.flatShare(sl, s.stayTilt)) + '.' }) : null];
+
+    // the exact ground, when the terrain pack is loaded: sample the region and count the points that are gentle enough
+    const TR = window.KSPTerrain, Pqs = window.KSPPqs, fn = TR && Pqs ? TR.body(s.body) : null;
+    if (fn && App.world.index.get(s.body)) {
+      const R = App.world.index.get(s.body).radius, dLat = 180 / Land.GH, dLon = 360 / Land.GW / Math.max(0.2, Math.cos(pos.lat * Math.PI / 180));
+      const N = 14, slopes = [];
+      for (let a = 0; a < N; a++) for (let b = 0; b < N; b++) slopes.push(Pqs.slopeAt(fn, R, pos.lat + (a / (N - 1) - 0.5) * dLat, pos.lon + (b / (N - 1) - 0.5) * Math.min(dLon, 360), 10));
+      slopes.sort((x, y) => x - y);
+      const share = (t) => slopes.filter((v) => v <= t).length / slopes.length;
+      kids.push(h('h4', { text: 'Exact ground in this region' }),
+        h('p', { text: 'From the terrain pack (' + slopes.length + ' points, slope over 10 m): centre ' + fmt(fn.height(pos.lat, pos.lon)) + ' m, half of the ground under ' + fmt(slopes[Math.floor(slopes.length / 2)], 1) + '°, 90% under ' + fmt(slopes[Math.floor(slopes.length * 0.9)], 1) + '°. Share within ' + s.landTilt + '° (landing): ' + pct(share(s.landTilt)) + '; within ' + s.stayTilt + '° (staying): ' + pct(share(s.stayTilt)) + '.' }),
+        h('p', { class: 'hint', text: 'These replace the coarse map figures above where they differ. Space-centre flats, Kerbin\'s polar caps and Minmus are not in the generator yet (see docs/terrain.md).' }));
+    } else if (TR && Pqs) {
+      kids.push(h('p', { class: 'hint', text: 'Load the terrain pack (Rover routes tab) to see the exact slope here.' }));
+    }
 
     // lander experiments
     const table = Career.scienceTable(s.body, nBiomes).filter((r) => r.key === 'landed' || r.key === 'splashed');
