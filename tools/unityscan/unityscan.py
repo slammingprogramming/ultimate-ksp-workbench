@@ -433,6 +433,9 @@ PQS_SPEC = {
     'VertexHeightNoiseVertHeightCurve2': [('f', 'deformity'), ('i', 'addSeed'), ('f', 'addFreq'), ('f', 'addLac'), ('i', 'addOct'), ('i', 'subSeed'), ('f', 'subFreq'), ('f', 'subLac'), ('i', 'subOct'), ('i', 'mode'), ('curve', 'curve'), ('d', 'hStart'), ('d', 'hEnd'), ('i', 'sSeed'), ('d', 'sOct'), ('d', 'sPers'), ('d', 'sFreq')],
     'VertexHeightNoiseVertHeight': [('i', 'noiseType'), ('f', 'deformity'), ('i', 'seed'), ('f', 'frequency'), ('f', 'lacunarity'), ('f', 'persistance'), ('i', 'octaves'), ('i', 'mode'), ('f', 'hStart'), ('f', 'hEnd')],
     'VertexRidgedAltitudeCurve': [('f', 'deformity'), ('i', 'addSeed'), ('f', 'addFreq'), ('f', 'addLac'), ('i', 'addOct'), ('f', 'minimum'), ('i', 'mode'), ('curve', 'curve'), ('d', 'hStart'), ('d', 'hEnd'), ('i', 'sSeed'), ('d', 'sOct'), ('d', 'sPers'), ('d', 'sFreq')],
+    'FlattenOcean': [('d', 'oceanRadius')],
+    'VertexHeightOffset': [('d', 'offset')],
+    'VertexHeightNoise': [('i', 'noiseType'), ('f', 'deformity'), ('i', 'seed'), ('f', 'frequency'), ('f', 'lacunarity'), ('f', 'persistance'), ('i', 'octaves'), ('i', 'mode')],
     'VoronoiCraters': [('d', 'deformation'), ('i', 'vSeed'), ('d', 'vDisp'), ('d', 'vFreq'), ('curve', 'crater'), ('curve', 'jitterCurve'), ('i', 'sSeed'), ('d', 'sOct'), ('d', 'sPers'), ('d', 'sFreq'), ('f', 'jitter'), ('f', 'jitterHeight')],
 }
 

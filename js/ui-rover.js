@@ -204,6 +204,49 @@
           box,
           h('p', { class: 'hint' }, 'Twelve points along the route, each a landed rover with the antenna power above, against the relays and ground stations of the Scenario tab over about one rotation of the body. Stock CommNet has no terrain blocking, only the body itself, so a point in a deep crater is not shadowed here (a mod may do that).')));
       }
+      const TR = window.KSPTerrain, Pqs = window.KSPPqs;
+      if (TR && Pqs) {
+        parts.push(TR.card());
+        const fn = TR.body(s.body);
+        if (fn) {
+          const R = body.radius, pbox = h('div', {});
+          const lat = h('input', { type: 'number', step: 'any', size: 8, value: String(s.from.lat), 'aria-label': 'latitude to look up' }), lon = h('input', { type: 'number', step: 'any', size: 8, value: String(s.from.lon), 'aria-label': 'longitude to look up' });
+          const look = () => {
+            const la = parseFloat(lat.value), lo = parseFloat(lon.value);
+            if (!isFinite(la) || !isFinite(lo)) { pbox.replaceChildren(h('p', { class: 'status bad', text: 'Type a latitude and a longitude.' })); return; }
+            pbox.replaceChildren(h('p', { text: 'Height ' + f1(fn.height(la, lo)) + ' m above the sea-level radius; slope over 10 m ' + f1(Pqs.slopeAt(fn, R, la, lo, 10)) + '°, over 100 m ' + f1(Pqs.slopeAt(fn, R, la, lo, 100)) + '°.' }));
+          };
+          parts.push(h('div', { class: 'card' }, h('h3', {}, 'Ground at a point (exact)'),
+            h('div', { class: 'row' }, field('Latitude °', lat), field('Longitude °', lon), h('button', { class: 'btn', type: 'button', onclick: look }, 'Look up')), pbox));
+          if (main && main.ok) {
+            const rbox = h('div', {});
+            const check = h('button', { class: 'btn', type: 'button' }, 'Check this route on the exact ground');
+            check.addEventListener('click', () => {
+              check.disabled = true; rbox.replaceChildren(h('p', { class: 'status', role: 'status', text: 'Walking the route…' }));
+              setTimeout(() => {
+                let len = 0; for (let k = 1; k < main.path.length; k++) len += Pqs.profile(fn, R, [main.path[k - 1].lat, main.path[k - 1].lon], [main.path[k].lat, main.path[k].lon], 1e9).length;
+                const step = Math.max(10, Math.ceil(len / 40000)), all = [];
+                let up = 0, down = 0, worst = null;
+                for (let k = 1; k < main.path.length; k++) {
+                  const pr = Pqs.profile(fn, R, [main.path[k - 1].lat, main.path[k - 1].lon], [main.path[k].lat, main.path[k].lon], step);
+                  for (let i = 0; i < pr.slope.length; i++) {
+                    const dh = pr.height[i + 1] - pr.height[i]; if (dh > 0) up += dh; else down -= dh;
+                    all.push({ s: pr.slope[i], lat: pr.lat[i], lon: pr.lon[i], h: pr.height[i] });
+                  }
+                }
+                const over = all.filter((x) => x.s > slopeLimit), top = all.slice().sort((a, b) => b.s - a.s).slice(0, 5);
+                worst = top[0];
+                rbox.replaceChildren(h('p', { class: over.length ? 'status bad' : 'status ok', text: f0(len / 1000) + ' km walked every ' + f0(step) + ' m on the exact ground: ' + (over.length ? Math.round(over.length / all.length * 1000) / 10 + '% of the steps are steeper than ' + slopeLimit + '°' : 'no step is steeper than ' + slopeLimit + '°') + '. Climb ' + f0(up) + ' m, descent ' + f0(down) + ' m (with the hills and craters, not between cell averages).' }),
+                  h('div', { class: 'scroll' }, h('table', {}, h('thead', {}, h('tr', {}, ['Steepest steps', 'Latitude, longitude', 'Height'].map((t) => h('th', { text: t })))),
+                    h('tbody', {}, top.map((x) => h('tr', {}, [f1(x.s) + '° over ' + f0(step) + ' m', x.lat.toFixed(3) + ', ' + x.lon.toFixed(3), f0(x.h) + ' m'].map((t) => h('td', { text: t }))))))),
+                  h('p', { class: 'hint' }, 'The route itself still runs between the cell centres chosen above, in straight lines; walking it on the exact ground shows where those lines cross something steeper than the cells promised. Use it to nudge the waypoints.'));
+                check.disabled = false;
+              }, 20);
+            });
+            parts.push(h('div', { class: 'card' }, h('h3', {}, 'The route on the exact ground'), h('div', { class: 'row' }, check), rbox));
+          }
+        }
+      }
       out.replaceChildren(...parts);
       draw();
     }

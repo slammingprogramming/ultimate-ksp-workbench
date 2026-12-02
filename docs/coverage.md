@@ -17,8 +17,8 @@ systems, and checking each against the code in this repository. **Done** means t
 | Jet engines and intakes | `ModuleEngines`, `ModuleResourceIntake` | done | aero.js | afterburner and mode switching beyond RAPIER, flameout margins |
 | Rotors and propellers | `ModuleRoboticServoRotor`, `ModuleControlSurface` blade path | partial | aero.js | cyclic and collective are counted for control only, not for trim; flapping and blade stall; servo hinge, piston and rotation servos (`ModuleRoboticServoHinge/Piston`, `ModuleRoboticRotationServo`, `ModuleRoboticController`) |
 | Landing gear, wheels | `ModuleWheelBase`, `ModuleAnimatorLandingGear` | partial | aero.js, rover.js | suspension, steering and braking dynamics, gear speed limits |
-| Rover travel | wheel motors, terrain | partial | rover.js | exact terrain (the noise tables are seeded at run time, see [rover](rover.md)); traction on the real surface |
-| Terrain | `PQS` modules | partial | landing.js, rough-data.js | exact heights (needs Unity's random generator); map decals, the KSC flat area |
+| Rover travel | wheel motors, terrain | partial | rover.js | the route search on the exact ground (it is only checked on it, see [terrain](terrain.md)); traction on the real surface |
+| Terrain | `PQS` modules | partial | pqs.js, landing.js, rough-data.js | exact heights are ported for the main modules; map decals, the KSC flat area, land classes, `FlattenOcean`/`VertexHeightOffset`/`VertexHeightNoise`, Minmus |
 | Power | `ModuleDeployableSolarPanel`, `ModuleGenerator`, `ModuleAlternator`, RTG, fuel cells | done | energy.js | `ModuleActiveRadiator`, `ModuleDeployableRadiator` (heat rejection), alternators |
 | Heat management | `ModuleCoreHeat`, `ModuleActiveRadiator`, `ModuleDeployableRadiator`, `ModuleHeatEffects` | **not modelled** | | core temperature of engines and reactors, radiators |
 | Life support | none in stock | not applicable | | |
@@ -39,9 +39,9 @@ systems, and checking each against the code in this repository. **Done** means t
 A `persistent.sfs` carries several seeds, and they matter for different things:
 
 * **Terrain.** The terrain noise seeds are fixed in the planet definitions inside the game (for example `453453435` for Kerbin's simplex layer), so every save of the same game version
-  has the same terrain. There is nothing to import for it. What stops an exact copy is not a missing seed but that the noise tables are filled by Unity's random generator at run time.
+  has the same terrain. There is nothing to import for it. The noise tables are filled by Unity's random generator right after it is seeded, so they are the same every run; `js/pqs.js` ports the generator (see [terrain](terrain.md)).
 * **`GameSeed`** in the `ResourceScenario`, and `Seed` in the `GAME` node: the game's resource maps (ore, rock, etc.) are noise seeded from `GameSeed`, a body and a resource name, so ore
-  distribution differs from save to save. Importing the save would give the exact map, once the generator and the noise are ported and checked.
+  distribution differs from save to save. The ore map is ported (Resources tab, see [resources](resources.md)); it follows the game's code but has not been compared with a scan in the game. Rock placement is not ported.
 * **`ROCSeed`**, `ROCMissionSeed`: where Breaking Ground rocks are placed.
 * contract and waypoint seeds: not useful for planning.
 
@@ -50,5 +50,5 @@ A `persistent.sfs` carries several seeds, and they matter for different things:
 1. Reference flights from the real game (see [calibration](calibration.md)).
 2. Heat: core and skin temperatures, radiators, so that reactors, engines and re-entry can be planned.
 3. Docking and rendezvous planning.
-4. The seeded maps: Unity's random generator, then terrain and resources from the save's seeds.
+4. The rest of the seeded maps: the terrain modules not ported yet (space-centre flattening, Kerbin's land classes, the small worlds' offset and noise modules, Minmus) and rock placement from `ROCSeed`.
 5. Mod support: read part configs and Module Manager patches for the popular packs; the antenna and planet-pack importers are the template.

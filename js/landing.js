@@ -183,10 +183,17 @@
     const tot = cnt.reduce((a, x) => a + x, 0) || 1;
     return b.biomes.map((n, k) => ({ name: n, rgb: b.colors[k], share: cnt[k] / tot })).sort((a, c) => c.share - a.share);
   }
+  /** The name of the biome in the cell that holds a point (the cell's main biome: near a border it can be the neighbour; the exact map is in the terrain pack). */
+  function biomeAt(name, lat, lon) {
+    const b = body(name);
+    if (!b) return '';
+    const c = cellAt(lat, lon);
+    return b.biomes[b.bio[c.cy * GW + c.cx]] || '';
+  }
   const biomeCount = (name) => (TD.bodies[name] ? TD.bodies[name].biomes.length : 0);
 
   return {
     GW: GW, GH: GH, OCEAN: OCEAN, bodies: bodies, has: has, body: body, cellPos: cellPos, cellAt: cellAt, distanceKm: distanceKm,
-    slopes: slopes, flatShare: flatShare, noiseSlopes: noiseSlopes, combinedShare: combinedShare, find: find, biomeTable: biomeTable, biomeCount: biomeCount,
+    slopes: slopes, flatShare: flatShare, noiseSlopes: noiseSlopes, combinedShare: combinedShare, find: find, biomeTable: biomeTable, biomeAt: biomeAt, biomeCount: biomeCount,
   };
 });

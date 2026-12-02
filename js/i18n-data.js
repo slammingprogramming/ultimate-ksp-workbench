@@ -319,6 +319,7 @@
     ['Take-off and range', 'Despegue y alcance', 'Start und Reichweite', 'Décollage et portée', 'Decolagem e alcance', '離陸と航続距離'],
     ['Compare worlds', 'Comparar mundos', 'Welten vergleichen', 'Comparer les mondes', 'Comparar mundos', '天体を比較'],
   ['Rover routes', 'Rutas de rover', 'Rover-Routen', 'Itinéraires de rover', 'Rotas de rover', 'ローバーのルート'],
+  ['Resources', 'Recursos', 'Ressourcen', 'Ressources', 'Recursos', 'リソース'],
 ];
   return { languages: languages, rows: rows };
 });

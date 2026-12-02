@@ -54,7 +54,7 @@ async function main() {
     await page.goto(base);
     await page.waitForSelector('#tabs button');
     const tabs = await page.$$eval('#tabs button', (bs) => bs.map((b) => b.id));
-    assert.deepEqual(tabs, ['tabbtn-chain', 'tabbtn-finder', 'tabbtn-reach', 'tabbtn-scenario', 'tabbtn-tracker', 'tabbtn-planner', 'tabbtn-netplan', 'tabbtn-energy', 'tabbtn-network', 'tabbtn-reentry', 'tabbtn-transfer', 'tabbtn-career', 'tabbtn-missions', 'tabbtn-landing', 'tabbtn-flight', 'tabbtn-rover', 'tabbtn-antennas', 'tabbtn-help']);
+    assert.deepEqual(tabs, ['tabbtn-chain', 'tabbtn-finder', 'tabbtn-reach', 'tabbtn-scenario', 'tabbtn-tracker', 'tabbtn-planner', 'tabbtn-netplan', 'tabbtn-energy', 'tabbtn-network', 'tabbtn-reentry', 'tabbtn-transfer', 'tabbtn-career', 'tabbtn-missions', 'tabbtn-landing', 'tabbtn-flight', 'tabbtn-rover', 'tabbtn-resources', 'tabbtn-antennas', 'tabbtn-help']);
     for (const id of tabs) {
       await page.click('#' + id);
       const panel = '#tab-' + id.replace('tabbtn-', '');
@@ -289,6 +289,14 @@ async function main() {
     await page.waitForSelector('#tab-rover >> text=Average uptime along the route', { timeout: 60000 });
     assert.ok(!/null|undefined|NaN/.test(await page.innerText('#tab-rover')), 'rover tab shows no null/undefined/NaN after the check');
     step('rover routes');
+
+    await page.click('#tabbtn-resources');
+    await page.fill('#tab-resources input[aria-label="resource seed"]', '844117190');
+    await page.dispatchEvent('#tab-resources input[aria-label="resource seed"]', 'change');
+    await page.waitForSelector('#tab-resources >> text=Richest places', { timeout: 30000 });
+    assert.match(await page.innerText('#tab-resources'), /GameSeed 844117190/);
+    assert.ok(!/null|undefined|NaN/.test(await page.innerText('#tab-resources')), 'resources tab shows no null/undefined/NaN');
+    step('resources tab');
 
     // Planner budget fields are there and keep their value
     await page.click('#tabbtn-planner');
