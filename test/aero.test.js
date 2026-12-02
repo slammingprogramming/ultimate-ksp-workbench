@@ -354,3 +354,27 @@ test('robotics: the servo drive follows a moving target with a spring, a damper 
   const d = Robotics.drive({ kind: 'hinge', motor: 200 }, { servoMotorSize: 50, servoMotorLimit: 50, hingeDamping: 50 });
   assert.ok(Math.abs(d.T - 50) < 1e-9 && Math.abs(d.K - 5000) < 1e-9 && Math.abs(d.C - 20 * 200 * 0.5 * 0.5) < 1e-9, 'drive from the sliders: ' + JSON.stringify(d));
 });
+
+test('pitch controls: a canard ahead of the centre of mass deflects the opposite way to an elevator behind it, and a canard-and-elevon craft trims at low speed', () => {
+  const parts = [
+    { part: 'mk1pod.v2', pos: [0, 0, 2], rot: NOSE, link: [1] },
+    { part: 'fuelTank', pos: [0, 0, 0.5], rot: NOSE, link: [2, 3, 4, 5, 6], res: { LiquidFuel: [360, 360], Oxidizer: [440, 440] } },
+    { part: 'JetEngine', pos: [0, 0, -1.5], rot: NOSE },
+    { part: 'airlinerMainWing', pos: [0.6, 0, 0.3], rot: UP },
+    { part: 'airlinerMainWing', pos: [-0.6, 0, 0.3], rot: [0, Math.SQRT1_2, Math.SQRT1_2, 0] },
+    { part: 'StandardCtrlSrf', pos: [0.5, 0, 3.2], rot: UP },
+    { part: 'StandardCtrlSrf', pos: [0.5, 0, -2.4], rot: UP },
+  ];
+  const m = Aero.build(Craft.parseCraft(craftText(parts)), {});
+  Aero.ready(m, 1);
+  const ctrl = m.parts.filter((e) => e.fd.lift && e.fd.lift.some((l) => l.kind === 'ctrl'));
+  assert.strictEqual(ctrl.length, 2);
+  const front = ctrl.find((e) => e.col[2] > m.cm[2]), back = ctrl.find((e) => e.col[2] < m.cm[2]);
+  assert.ok(front && back);
+  assert.strictEqual(m.cmDir(front), -m.cmDir(back), 'opposite senses');
+  assert.ok(m.cmDir(front) !== 0 && m.cmDir(back) !== 0);
+  // full nose-up command raises the nose: a positive pitching moment at the same angle of attack
+  const a = air(KERBIN, 1000), cm = m.cm;
+  const m0 = Aero.aero(m, a, 80, 4, 0, cm).Mpitch, m1 = Aero.aero(m, a, 80, 4, 1, cm).Mpitch;
+  assert.ok(m1 > m0, 'nose-up command gives a nose-up moment: ' + m0 + ' -> ' + m1);
+});

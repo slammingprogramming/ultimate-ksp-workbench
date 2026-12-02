@@ -284,7 +284,7 @@
             const hinge = unit(rot(e.q, AX.X));
             let dl = 0;
             if (ext && ext.only) { if (ext.only.e === e) dl = ext.only.deg; } else
-            if (!l.noPitch && Math.abs(dot(hinge, model.r)) > 0.7) dl = (delta || 0) * (l.range || 20) * ((l.auth === undefined ? 100 : l.auth) / 100) * (model.ctrlGain || 1) * Math.sign(dot(hinge, model.r)) * (model.cmDir(e) || 1);
+            if (!l.noPitch && Math.abs(dot(hinge, model.r)) > 0.7) dl = (delta || 0) * (l.range || 20) * ((l.auth === undefined ? 100 : l.auth) / 100) * (model.ctrlGain || 1) * Math.sign(dot(hinge, model.r)) * model.cmDir(e);
             const ax1 = dl ? rotAbout(ax0, hinge, dl) : ax0;
             fp = add(fp, add(mul(one(ax0), 1 - l.area), mul(one(ax1), l.area)));
           } else fp = add(fp, one(ax0));
