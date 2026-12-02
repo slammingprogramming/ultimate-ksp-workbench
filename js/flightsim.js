@@ -19,9 +19,9 @@
  * stage while the last is still burning) is not done.
  */
 (function (root, factory) {
-  if (typeof module === 'object' && module.exports) module.exports = factory(require('./aero.js'), require('./career-data.js'));
-  else root.KSPFlightSim = factory(root.KSPAero, root.KSPCareerData);
-})(typeof self !== 'undefined' ? self : this, function (A, CD) {
+  if (typeof module === 'object' && module.exports) module.exports = factory(require('./aero.js'), require('./career-data.js'), require('./thermal.js'), require('./data.js'));
+  else root.KSPFlightSim = factory(root.KSPAero, root.KSPCareerData, root.KSPThermal, root.KSPData);
+})(typeof self !== 'undefined' ? self : this, function (A, CD, Th, Data) {
   'use strict';
 
   const DEG = Math.PI / 180;
@@ -488,7 +488,9 @@
    * An unpowered entry from orbit: the craft comes in from an orbit of apoapsis `orbitAlt` with its periapsis lowered to `periapsis` and glides down at a set angle of
    * attack. craft, body as for simulate. opts: orbitAlt (m, default 80 km or 10 km above the air), periapsis (m, default 30 km), alpha (deg nose up from the airflow; default
    * a schedule: 35 above Mach 5, easing to 10 below Mach 1.5), fuel (fraction of the propellant left, default 0.1), stopAlt (m, default 5 km), gear, forward/up, tMax.
-   * Returns { ok, reason, t, samples, peakG, peakQ, peakHeat (kW/m2, a nose of radius 1 m: Sutton-Graves), heatLoad (MJ/m2), speedEnd, altEnd, downrangeKm, ... }.
+   * Heating is the game's own per-part model (js/thermal.js): peakHeat is the hottest convective heat flux into a skin (kW/m2), heatLoad the heat taken in per square metre (MJ/m2)
+   * and `thermal` the report (peak skin and core temperatures against each part's limits, ablator left). opts.thermal = false skips it; startT (K, default 300).
+   * Returns { ok, reason, t, samples, peakG, peakQ, peakHeat, heatLoad, thermal, speedEnd, altEnd, downrangeKm, ... }.
    */
   function descend(craft, body, opts) {
     opts = opts || {};
@@ -510,6 +512,10 @@
     let t = 0, peakG = 0, peakQ = 0, peakHeat = 0, heat = 0, ok = false, reason = null, next = 0, trimBad = 0, trimN = 0, down = 0, maxMach = 0, entered = false;
     const dotp = (a, b) => a[0] * b[0] + a[1] * b[1];
     const tMax = opts.tMax || 4000;
+    const air0 = Data && Data.ATMOSPHERES ? Data.ATMOSPHERES[body.id] : null;
+    const ts = opts.thermal === false || !Th ? null : Th.prepare(model, { fuel: frac, startT: opts.startT });
+    const bodyHeat = { shock: air0 && air0.shock !== undefined ? air0.shock : 1, convection: air0 && air0.convection !== undefined ? air0.convection : 1 };
+    let thStep = 0;
     while (t < tMax) {
       const r = Math.hypot(pos[0], pos[1]), rh = [pos[0] / r, pos[1] / r], th = [rh[1], -rh[0]], alt = r - R;
       const a = A.env(body, Math.max(0, alt));
@@ -525,8 +531,13 @@
       const gl = mu / (r * r);
       const acc = [F[0] / mass - gl * rh[0], F[1] / mass - gl * rh[1]];
       const gAero = Math.hypot(F[0], F[1]) / mass / G0;
-      const heatFlux = 1.7415e-4 * Math.sqrt(Math.max(0, a.rho)) * V * V * V / 1000;   // kW/m2, Sutton-Graves with a 1 m nose radius
       const dt = a.rho > 1e-6 ? 0.25 : 1;
+      let heatFlux = 0;
+      if (ts && a.rho > 1e-9) {
+        const vh3 = A.add(A.mul(model.f, Math.cos(al)), A.mul(model.u, -Math.sin(al)));
+        Th.step(ts, { rho: a.rho, V: V, mach: mach, T: a.T, vh: vh3, body: bodyHeat, gamma: air0 && air0.gamma, redo: thStep++ % 4 === 0 }, dt);
+        for (const p of ts.parts) if (p.convA > 0.01 && p.conv / p.convA > heatFlux) heatFlux = p.conv / p.convA;       // the hottest heat flux into any skin, kW/m2
+      }
       if (gAero > peakG) peakG = gAero;
       if (q > peakQ) peakQ = q;
       if (heatFlux > peakHeat) peakHeat = heatFlux;
@@ -548,7 +559,7 @@
     const rr = Math.hypot(pos[0], pos[1]), last = samples[samples.length - 1];
     return {
       ok: ok, reason: reason, t: t, samples: samples, peakG: peakG, peakQ: peakQ, peakHeat: peakHeat, heatLoad: heat, maxMach: maxMach, speedEnd: last ? last.V : 0, altEnd: rr - R,
-      downrangeKm: down / 1000, machEnd: last ? last.mach : 0, trimBad: trimN ? trimBad / trimN : null, mass: mass, orbit: { apoapsis: apAlt, periapsis: pe },
+      thermal: ts ? Th.report(ts) : null, downrangeKm: down / 1000, machEnd: last ? last.mach : 0, trimBad: trimN ? trimBad / trimN : null, mass: mass, orbit: { apoapsis: apAlt, periapsis: pe },
     };
   }
 

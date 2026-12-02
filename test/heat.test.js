@@ -44,12 +44,21 @@ test('more radiators never make the core hotter, and an engineer cuts the heat a
   assert.ok(b < a);
 });
 
-test('radiatorsNeeded: one large panel (10 MW) holds an ISRU at 1000 K; the answer is the least count', () => {
+test('radiatorsNeeded: the count uses what a panel can really radiate (its own skin), not only the 10 MW transfer limit', () => {
+  const lg = Heat.capacity('radPanelLg');
+  assert.ok(lg < 10000 && lg > 5000, 'a large panel radiates about 7.8 MW before it overheats: ' + lg);
   const r = Heat.radiatorsNeeded('ISRU', 'radPanelLg', {});
-  assert.strictEqual(r.count, 1);
-  assert.ok(Math.abs(r.ec - 0.025) < 1e-9);
+  assert.strictEqual(r.count, 2);
+  assert.ok(Math.abs(r.ec - 0.05) < 1e-9);
   const small = Heat.radiatorsNeeded('ISRU', 'radPanelSm', {});
-  assert.strictEqual(small.count, 4);
+  assert.strictEqual(small.count, 5);
+});
+
+test('radiatorOwn: a panel at 100 kW glows far below its limit; at its limit it sits at the part maximum temperature', () => {
+  const o = Heat.radiatorOwn('radPanelLg', 100);
+  assert.ok(o.skinT > 600 && o.skinT < 900 && !o.over, o.skinT);
+  const lim = Heat.radiatorLimit('radPanelLg'), hot = Heat.radiatorOwn('radPanelLg', lim * 1.01);
+  assert.ok(hot.over && Math.abs(Heat.radiatorOwn('radPanelLg', lim * 0.999).coreT - 2500) < 5);
 });
 
 test('RTG settles at its goal and warm-up of a converter takes a minute or so', () => {

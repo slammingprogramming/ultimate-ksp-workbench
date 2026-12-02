@@ -283,6 +283,7 @@ def atmospheres(scene):
             'depth': d(q0 - 8 - 56),                    # atmosphereDepth, seaLevelT, seaLevelP, molarMass, adiabaticIndex, lapse, gasMassLapse (7 doubles)
             'seaLevelTemperature': d(q0 - 8 - 48), 'seaLevelPressure': d(q0 - 8 - 40),
             'molarMass': d(q0 - 8 - 32), 'adiabaticIndex': d(q0 - 8 - 24),
+            'convectionMultiplier': d(q1 - 8 - 24), 'emissivity': d(q1 - 8 - 40),
             'shockTemperatureMultiplier': d(q1 - 8 - 16),   # ..., emissivity, coreTemperatureOffset, convectionMultiplier, shockTemperatureMultiplier, bodyTemperature
             'temperatureCurve': [[round(x, 6) for x in k] for k in temp],
             'pressureCurve': [[round(x, 6) for x in k] for k in pres],

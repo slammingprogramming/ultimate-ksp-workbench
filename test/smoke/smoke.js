@@ -122,7 +122,7 @@ async function main() {
 
     await page.click('#tabbtn-heat');
     await page.waitForSelector('#tab-heat >> text=Fewest radiators that hold the goal', { timeout: 30000 });
-    await page.fill('#tab-heat input[aria-label="Number of radiators"]', '1');
+    await page.fill('#tab-heat input[aria-label="Number of radiators"]', '2');
     await page.dispatchEvent('#tab-heat input[aria-label="Number of radiators"]', 'change');
     await page.waitForSelector('#tab-heat >> text=held at the goal temperature', { timeout: 10000 });
     assert.ok(!/null|undefined|NaN/.test(await page.innerText('#tab-heat')), 'heat tab shows no null/undefined/NaN');

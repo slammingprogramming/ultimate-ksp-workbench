@@ -30,6 +30,10 @@ The wheels that have a motor push with the torque the motor's curve gives at the
 
 **Tipping**: the points where the wheels touch the ground make a support polygon; the centre of mass has to stay above it. For each edge the craft tips when the ground under it tilts by the angle whose tangent is the distance from the centre of mass to the edge over its height. The card gives that angle nose up, nose down and across a slope (standing still); the climbing limit is lowered to the nose-up angle when that is smaller than the traction limit, and a craft that tips on less than 20 degrees of cross slope is flagged. Not modelled: speed, braking and bumps (they make it worse), bouncing on rough ground, wheel damage, motors that overheat, steering, and the mass of what the rover carries after it is saved (the mass is the craft file's).
 
+## Planning on the exact ground
+
+With the terrain pack loaded (see [terrain](terrain.md)) the card **Plan the route on the exact ground** searches again where the cells cannot see: a corridor around the cell route (15% of its length on each side, at least three grid spacings) is laid out as a grid, every node gets its exact height from the game's terrain generator, and the cheapest chain of eight-neighbour moves is found where no move is steeper than the slope limit over the grid spacing (the spacing is chosen so that the corridor has about 40,000 nodes; 65 m for a 24 km drive on the Mun, 0.2 s). It uses the same mode (fastest, safest, shortest, balanced), the same speed rule and the rover craft you picked. The result gives distance, time, climb, the steepest move, and the share of steps over the limit when the result is walked every 10 m. Bumps smaller than the spacing are not seen. The grid is in latitude and longitude, so it is refused within 10 degrees of a pole.
+
 ## What it cannot tell you
 
 * **Where the single bumps are.** The game adds noise (craters, hills, ridges) on top of its height map. Its noise settings are read from the game files, and for every cell the

@@ -43,6 +43,29 @@ for (const s of kids(kid(root, 'LIFTING_SURFACE_CURVES'), 'LIFTING_SURFACE')) {
   physics.surfaces[kv(s, 'name')] = { lift: curve(s, 'lift'), liftMach: curve(s, 'liftMach'), drag: curve(s, 'drag'), dragMach: curve(s, 'dragMach') };
 }
 
+// the heating and cooling rules' constants (the keys the game's FlightIntegrator reads; numbers only)
+physics.thermal = {};
+for (const k of ['standardSpecificHeatCapacity', 'internalHeatProductionFactor', 'spaceTemperature', 'solarLuminosityAtHome', 'solarInsolationAtHome', 'radiationFactor', 'convectionFactorSplashed',
+  'fullConvectionAreaMin', 'fullToCrossSectionLerpStart', 'fullToCrossSectionLerpEnd', 'newtonianTemperatureFactor', 'newtonianConvectionFactorBase', 'newtonianConvectionFactorTotal',
+  'newtonianDensityExponent', 'newtonianVelocityExponent', 'newtonianMachTempLerpStartMach', 'newtonianMachTempLerpEndMach', 'newtonianMachTempLerpExponent', 'machConvectionFactor',
+  'machConvectionDensityExponent', 'machConvectionVelocityExponent', 'machTemperatureScalar', 'machTemperatureVelocityExponent', 'turbulentConvectionStart', 'turbulentConvectionEnd',
+  'turbulentConvectionMult', 'conductionFactor', 'skinSkinConductionFactor', 'skinInternalConductionFactor', 'shieldedConductionFactor', 'thermalConvergenceFactor']) {
+  const v = num(kv(root, k)); if (v !== undefined) physics.thermal[k] = v;
+}
+// specific heat capacity of every resource (kJ per tonne and kelvin): what an ablator's pyrolysis carries away
+const hsp = {};
+(function walkRes(d) {
+  for (const e of fs.readdirSync(d, { withFileTypes: true })) {
+    const p = path.join(d, e.name);
+    if (e.isDirectory()) walkRes(p);
+    else if (/\.cfg$/.test(e.name)) {
+      let t; try { t = parseConfig(fs.readFileSync(p, 'utf8')); } catch (err) { return; }
+      for (const n of t.children) if (n.name === 'RESOURCE_DEFINITION' && kv(n, 'hsp') !== undefined) hsp[kv(n, 'name')] = num(kv(n, 'hsp'));
+    }
+  }
+})(path.join(ksp, 'GameData'));
+physics.thermal.hsp = hsp;
+
 // ---- drag cubes ---------------------------------------------------------------------------------------------------
 const cubes = {};
 const db = parseConfig(fs.readFileSync(path.join(ksp, 'PartDatabase.cfg'), 'utf8'));
@@ -137,6 +160,22 @@ for (const f of files) {
         wheels.push({ kind: 'base', radius: num(kv(m, 'radius')), mass: num(kv(m, 'mass')), friction: num(kv(m, 'frictionModel')), grip: num(kv(m, 'gripMult')), peak: num(kv(m, 'frictionPeak')), limit: num(kv(m, 'frictionLimit')), adherent: num(kv(m, 'frictionAdherent')), peakStart: num(kv(m, 'peakStart')), limitStart: num(kv(m, 'limitStart')), type: kv(m, 'wheelType') });
       }
     }
+    // heating: the part's own temperature limits and thermal constants (only what the file sets; the module applies the game's defaults) and its ablator
+    const th = {};
+    for (const [k, key] of [['maxTemp', 'maxTemp'], ['skinMaxTemp', 'skinMaxTemp'], ['emissive', 'emissiveConstant'], ['absorptive', 'absorptiveConstant'], ['tmm', 'thermalMassModifier'],
+      ['skinMass', 'skinMassPerArea'], ['skinTmm', 'skinThermalMassModifier'], ['cond', 'heatConductivity'], ['convConst', 'heatConvectiveConstant'], ['skinIntMult', 'skinInternalConductionMult'], ['skinSkinMult', 'skinSkinConductionMult']]) {
+      const v = num(kv(n, key)); if (v !== undefined) th[k] = v;
+    }
+    const ab = kids(n, 'MODULE').find((m) => kv(m, 'name') === 'ModuleAblator');
+    if (ab) {
+      th.ablator = { res: kv(ab, 'ablativeResource'), lossExp: num(kv(ab, 'lossExp')), lossConst: num(kv(ab, 'lossConst')), pyro: num(kv(ab, 'pyrolysisLossFactor')), thresh: num(kv(ab, 'ablationTempThresh')),
+        reentryCond: num(kv(ab, 'reentryConductivity')) };
+      if (bool(kv(ab, 'useNode'), false)) { th.ablator.node = kv(ab, 'nodeName'); }
+    }
+    // engines: the heat they push into their own core (ModuleEngines.ThrustUpdate): heatProduction (370 when the file does not say), the Mach above which it grows and by how much
+    const eng = kids(n, 'MODULE').filter((m) => kv(m, 'name') === 'ModuleEngines' || kv(m, 'name') === 'ModuleEnginesFX').map((m) => ({ id: kv(m, 'engineID') || 'Default', prod: num(kv(m, 'heatProduction'), 370), machLimit: num(kv(m, 'machLimit'), 9999), machMult: num(kv(m, 'machHeatMult'), 0), norm: bool(kv(m, 'normalizeHeatForFlow'), false) ? 1 : 0, flow: num(kv(m, 'flowMultiplier'), 1) }));
+    if (eng.length) th.engine = eng;
+    if (Object.keys(th).length) rec.th = th;
     if (lifts.length) rec.lift = lifts;
     if (intakes.length) rec.intake = intakes;
     if (jets.some((j) => j.vel || j.atm || j.flow || j.isp)) rec.eng = jets;

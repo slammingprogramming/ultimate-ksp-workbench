@@ -10,6 +10,7 @@
   const Craft = window.KSPCraft;
   const Aero = window.KSPAero;
   const Sim = window.KSPFlightSim;
+  const Th = window.KSPThermal;
   const h = App.h;
 
   const field = (label, el) => h('div', { class: 'field' }, h('label', { text: label }), el);
@@ -305,6 +306,23 @@
         }
       }
 
+      // ---- engine heat -------------------------------------------------------------------------------------------
+      {
+        const Bn = s.burn || (s.burn = { seconds: 120, throttle: 100 }), res = h('div', {});
+        const show = () => {
+          try {
+            const r = Th.burn(model, Bn.seconds, Bn.throttle / 100, { fuel: s.fuel });
+            res.replaceChildren(...[r.engines ? h('div', { class: 'scroll' }, h('table', {}, h('thead', {}, h('tr', {}, ['Part', 'Core K', 'Core limit K', 'Skin K'].map((t) => h('th', { text: t })))),
+              h('tbody', {}, r.rows.slice(0, 8).map((x) => h('tr', { class: x.fails ? 'bad' : '' }, [x.id, f0(x.peakCore), f0(x.maxT), f0(x.peakSkin)].map((t) => h('td', { text: t }))))))) : h('p', { class: 'hint', text: 'This craft has no engine.' })]);
+          } catch (e) { res.replaceChildren(h('p', { class: 'status bad', text: 'Could not work it out: ' + e.message })); }
+        };
+        parts.push(h('div', { class: 'card' }, h('h3', {}, 'Engine heat in a long burn'),
+          h('div', { class: 'row' }, field('Burn seconds', num(Bn.seconds, (v) => { Bn.seconds = v === null ? 120 : v; changed(); }, { size: 5, label: 'burn length' })),
+            field('Throttle %', num(Bn.throttle, (v) => { Bn.throttle = v === null ? 100 : v; changed(); }, { size: 4, label: 'burn throttle' }))),
+          (show(), res),
+          h('p', { class: 'hint', text: 'In vacuum, every engine burning for that long: the game pushes heatProduction x 0.025 kelvin per second into the engine’s core (more above its Mach limit), and the part loses it by radiation and conduction to its neighbours. Sunlight and engine-plate cooling are not included.' })));
+      }
+
       // ---- entry from orbit ------------------------------------------------------------------------------------
       {
         const D = s.descent, res = h('div', {}), st = h('div', { class: 'status' });
@@ -315,29 +333,33 @@
             field('Orbit altitude km', num(D.orbit, (v) => { D.orbit = v; changed(); }, { size: 5, label: 'entry orbit', placeholder: String(defOrbit) })),
             field('Periapsis after the burn km', num(D.pe, (v) => { D.pe = v === null ? 30 : v; changed(); }, { size: 5, label: 'entry periapsis' })),
             field('Propellant left %', num(D.fuel, (v) => { D.fuel = v === null ? 10 : v; changed(); }, { size: 4, label: 'fuel left' })),
-            field('Nose-up angle °', num(D.alpha, (v) => { D.alpha = v; changed(); }, { size: 4, label: 'entry angle of attack', placeholder: 'schedule' }))),
+            field('Nose-up angle °', num(D.alpha, (v) => { D.alpha = v; changed(); }, { size: 4, label: 'entry angle of attack', placeholder: 'schedule' })),
+            field('Which end leads', select([['0', 'The nose (forward axis)'], ['1', 'The tail (heat shield first)']], D.reverse ? '1' : '0', (v) => { D.reverse = v === '1'; changed(); }, 'Leading end'))),
           h('div', { class: 'row' }, h('button', { class: 'btn', type: 'button', onclick: () => {
             st.className = 'status'; st.textContent = 'Flying…';
             setTimeout(() => {
               try {
-                const r = Sim.descend(craft, body, { orbitAlt: (D.orbit || defOrbit) * 1000, periapsis: D.pe * 1000, fuel: D.fuel / 100, alpha: D.alpha === null ? undefined : D.alpha, stopAlt: D.stop * 1000, forward: model.f, up: model.u, gear: 'up' });
+                const r = Sim.descend(craft, body, { orbitAlt: (D.orbit || defOrbit) * 1000, periapsis: D.pe * 1000, fuel: D.fuel / 100, alpha: D.alpha === null ? undefined : D.alpha, stopAlt: D.stop * 1000, forward: D.reverse ? model.f.map((x) => -x) : model.f, up: model.u, gear: 'up' });
                 st.textContent = '';
                 res.replaceChildren(...[
                   h('p', { class: r.ok ? 'status ok' : 'status bad', text: (r.ok ? 'Down to ' + D.stop + ' km: ' : 'Not a safe entry: ') + r.reason + ', after ' + f0(r.t) + ' s.' }),
                   r.samples.length ? h('div', { class: 'scroll' }, h('table', {}, h('tbody', {}, [
                     ['Highest deceleration', f1(r.peakG) + ' g (lift and drag only)'],
                     ['Highest dynamic pressure', f1(r.peakQ / 1000) + ' kPa, top Mach ' + r.maxMach.toFixed(1)],
-                    ['Heating (a 1 m nose radius, Sutton-Graves)', f0(r.peakHeat) + ' kW/m² at the peak, ' + f1(r.heatLoad) + ' MJ/m² in all'],
+                    ['Heating (the game’s model)', 'hottest skin takes ' + f0(r.peakHeat) + ' kW/m² at the peak, ' + f1(r.heatLoad) + ' MJ/m² in all'],
                     ['At the end', f0(r.speedEnd) + ' m/s, Mach ' + r.machEnd.toFixed(2) + ', ' + f0(r.downrangeKm) + ' km along the ground from where it entered the air'],
                     r.trimBad === null ? null : ['Pitch surfaces could not hold the trim', Math.round(r.trimBad * 100) + '% of the entry'],
                   ].filter(Boolean).map((x) => h('tr', {}, h('th', { text: x[0] }), h('td', { text: x[1] })))))) : null,
+                  r.thermal && r.thermal.rows.length ? h('div', { class: 'card' }, h('h4', {}, r.thermal.ok ? 'Every part stays inside its limits' : 'Parts over their limits: ' + r.thermal.failing.map((x) => x.id).join(', ')),
+                    h('div', { class: 'scroll' }, h('table', {}, h('thead', {}, h('tr', {}, ['Part', 'Peak skin K', 'Skin limit K', 'Peak core K', 'Core limit K', 'Ablator left'].map((t) => h('th', { text: t })))),
+                      h('tbody', {}, r.thermal.rows.slice(0, 12).map((x) => h('tr', { class: x.fails ? 'bad' : '' }, [x.id, f0(x.peakSkin), f0(x.skinMax), f0(x.peakCore), f0(x.maxT), x.ablator ? f0(x.ablator.left) + ' of ' + f0(x.ablator.start) + ' units' : '–'].map((t) => h('td', { text: t })))))))) : null,
                   r.samples.length > 2 ? flightChart(r.samples.map((x) => ({ t: x.t, alt: x.alt, vi: x.V }))) : null,
                 ].filter(Boolean));
               } catch (e) { st.className = 'status bad'; st.textContent = 'The simulation failed: ' + e.message; }
             }, 30);
           } }, 'Fly the entry'), st),
           res,
-          h('p', { class: 'hint' }, 'An unpowered glide from an orbit whose periapsis you set, at a fixed nose-up angle (or, if the box is empty, 35° at high Mach easing to 10° below Mach 1.5), with the craft\'s own lift and drag. The heating figure is a comparison number for a blunt 1 m nose, not a part temperature. No roll (so no bank to steer the range), no plasma blackout (see the Reentry tab for that).')));
+          h('p', { class: 'hint' }, 'An unpowered glide from an orbit whose periapsis you set, at a fixed nose-up angle (or, if the box is empty, 35° at high Mach easing to 10° below Mach 1.5), with the craft\'s own lift and drag. Heating is worked out per part from the game’s own rules (skin and core temperature, radiation, ablative shields, the shock cone of a blunt part shading what is behind it); the craft flies with the nose along the airflow shifted by the angle above, so for a capsule with its heat shield first choose “The tail” as the leading end. No roll (so no bank to steer the range), no plasma blackout (see the Reentry tab for that).')));
       }
 
       // ---- approach and landing --------------------------------------------------------------------------------

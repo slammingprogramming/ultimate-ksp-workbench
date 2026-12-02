@@ -253,6 +253,91 @@
     };
   }
 
+  /**
+   * The route searched again on the exact ground: a corridor around the coarse route is laid out as a grid of `spacing` metres, every node gets its exact height from
+   * fn.height(lat, lon) (js/pqs.js, the game's own terrain), and the cheapest chain of 8-neighbour moves is found where no move is steeper than the slope limit over the
+   * spacing. fn = { height(lat, lon) }, R = radius (m). path = [{lat, lon}] the coarse route (at least 2 points). opts: maxSlope (deg, 20), mode, speed (8 m/s), vehicle,
+   * spacing (m; default so that the corridor has about 40,000 nodes), halfWidth (m; default 15% of the route's length but at least 3 spacings), maxNodes (40000).
+   * Returns { ok, path: [{lat, lon, alt}], distanceKm, timeS, climbM, descentM, maxSlope (steepest move, deg), spacing, nodes } or { ok: false, reason }.
+   * The slope is the slope over `spacing` metres: bumps smaller than that are not seen (walk the result with the 10 m check afterwards).
+   */
+  function refine(fn, R, path, opts) {
+    opts = opts || {};
+    if (!fn || !path || path.length < 2) return { ok: false, reason: 'The exact ground and a route are needed.' };
+    const D2R = Math.PI / 180, maxSlope = opts.maxSlope === undefined ? 20 : opts.maxSlope, mode = opts.mode || 'fast';
+    const veh = opts.vehicle && opts.vehicle.ok ? opts.vehicle : null, vmax = veh ? Math.max(0.1, veh.top) : opts.speed || 8;
+    const lat0 = path.reduce((t, p) => t + p.lat, 0) / path.length;
+    if (Math.abs(lat0) > 80) return { ok: false, reason: 'The corridor grid is laid out in latitude and longitude, which is not usable this close to a pole.' };
+    const mLat = R * D2R, mLon = R * D2R * Math.cos(lat0 * D2R);                    // metres per degree
+    const pts = path.map((p) => [p.lon * mLon, p.lat * mLat]);                      // local metres east and north (the route is regional)
+    let len = 0; for (let k = 1; k < pts.length; k++) len += Math.hypot(pts[k][0] - pts[k - 1][0], pts[k][1] - pts[k - 1][1]);
+    const maxNodes = opts.maxNodes || 40000;
+    let half = opts.halfWidth || Math.max(0.15 * len, 3 * (opts.spacing || 100));
+    let h = opts.spacing || Math.max(25, Math.sqrt((len * 2 * half) / maxNodes));
+    half = Math.max(half, 3 * h);
+    const segDist = (x, y) => {
+      let best = Infinity;
+      for (let k = 1; k < pts.length; k++) {
+        const ax = pts[k - 1][0], ay = pts[k - 1][1], bx = pts[k][0] - ax, by = pts[k][1] - ay, l2 = bx * bx + by * by;
+        const t = l2 > 0 ? Math.max(0, Math.min(1, ((x - ax) * bx + (y - ay) * by) / l2)) : 0;
+        best = Math.min(best, Math.hypot(x - ax - t * bx, y - ay - t * by));
+      }
+      return best;
+    };
+    let x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity;
+    for (const p of pts) { x0 = Math.min(x0, p[0]); x1 = Math.max(x1, p[0]); y0 = Math.min(y0, p[1]); y1 = Math.max(y1, p[1]); }
+    x0 -= half; x1 += half; y0 -= half; y1 += half;
+    const W0 = Math.ceil((x1 - x0) / h) + 1, H0 = Math.ceil((y1 - y0) / h) + 1;
+    if (W0 * H0 > 4 * maxNodes + 100) h *= Math.sqrt((W0 * H0) / (4 * maxNodes));
+    const w = Math.ceil((x1 - x0) / h) + 1, hh = Math.ceil((y1 - y0) / h) + 1, N2 = w * hh;
+    const inside = new Uint8Array(N2), alt = new Float32Array(N2).fill(NaN);
+    let nodes = 0;
+    for (let j = 0; j < hh; j++) for (let i = 0; i < w; i++) if (segDist(x0 + i * h, y0 + j * h) <= half) { inside[j * w + i] = 1; nodes++; }
+    const lonOf = (i) => (x0 + i * h) / mLon, latOf = (j) => (y0 + j * h) / mLat;
+    const height = (u) => { let v = alt[u]; if (v !== v) { v = fn.height(latOf((u / w) | 0), lonOf(u % w)); alt[u] = v; } return v; };
+    const nearest = (p) => { const i = Math.round((p[0] - x0) / h), j = Math.round((p[1] - y0) / h); return Math.max(0, Math.min(hh - 1, j)) * w + Math.max(0, Math.min(w - 1, i)); };
+    const s = nearest(pts[0]), g = nearest(pts[pts.length - 1]);
+    inside[s] = 1; inside[g] = 1;
+    const MOVES = [[1, 0], [-1, 0], [0, 1], [0, -1], [1, 1], [1, -1], [-1, 1], [-1, -1]];
+    const speedFactor = (dh, dm) => {
+      const grade = Math.atan2(dh, dm) / DEG, eff = Math.max(0, grade) + Math.max(0, -grade) * 0.3;
+      return veh ? Math.max(0.02, Math.min(1, veh.speed(Math.min(eff, 80)) / vmax)) : Math.max(0.1, Math.min(1, 1 - (0.9 * eff) / Math.max(1, maxSlope)));
+    };
+    const cost = (a, b, dm) => {
+      const dh = height(b) - height(a), slope = Math.atan(Math.abs(dh) / dm) / DEG;
+      if (slope > maxSlope) return null;
+      const factor = speedFactor(dh, dm), time = dm / (vmax * factor), r = slope / Math.max(1, maxSlope);
+      return mode === 'short' ? dm : mode === 'safe' ? dm * (1 + 6 * r * r + 2 * r) / factor : mode === 'balanced' ? time * (1 + 2 * r) : time;
+    };
+    const best = new Float64Array(N2).fill(Infinity), prev = new Int32Array(N2).fill(-1), heap = new Heap();
+    best[s] = 0; heap.push(0, s);
+    while (heap.size) {
+      const [c, u] = heap.pop();
+      if (c > best[u]) continue;
+      if (u === g) break;
+      const ui = u % w, uj = (u / w) | 0;
+      for (const [di, dj] of MOVES) {
+        const vi = ui + di, vj = uj + dj; if (vi < 0 || vj < 0 || vi >= w || vj >= hh) continue;
+        const v = vj * w + vi; if (!inside[v]) continue;
+        const cc = cost(u, v, h * (di && dj ? Math.SQRT2 : 1));
+        if (cc === null) continue;
+        const nc = c + cc;
+        if (nc < best[v]) { best[v] = nc; prev[v] = u; heap.push(nc, v); }
+      }
+    }
+    if (!isFinite(best[g])) return { ok: false, reason: 'No chain of moves inside the corridor joins the two points for a slope limit of ' + maxSlope + '° over ' + Math.round(h) + ' m.', spacing: h, nodes: nodes };
+    const cells = []; for (let u = g; u !== -1; u = prev[u]) cells.push(u);
+    cells.reverse();
+    const out = cells.map((u) => ({ lat: latOf((u / w) | 0), lon: lonOf(u % w), alt: height(u) }));
+    let dist = 0, timeS = 0, climb = 0, descent = 0, top = 0;
+    for (let k = 1; k < cells.length; k++) {
+      const a = cells[k - 1], b = cells[k], di = (b % w) - (a % w), dj = ((b / w) | 0) - ((a / w) | 0), dm = h * (di && dj ? Math.SQRT2 : 1), dh = height(b) - height(a);
+      dist += dm; timeS += dm / (vmax * speedFactor(dh, dm)); top = Math.max(top, Math.atan(Math.abs(dh) / dm) / DEG);
+      if (dh > 0) climb += dh; else descent -= dh;
+    }
+    return { ok: true, mode: mode, path: out, distanceKm: dist / 1000, timeS: timeS, climbM: climb, descentM: descent, maxSlope: top, spacing: h, nodes: nodes, halfWidthKm: half / 1000 };
+  }
+
   /** The smallest slope limit (degrees, to a degree) for which the two points are joined by open cells, or null if even 70 degrees does not do it (water, or no height map). */
   function minSlope(name, A, B, maxRisk, opts) {
     const s = A.cy * GW + A.cx, g = B.cy * GW + B.cx;
@@ -286,5 +371,5 @@
 
   const bodies = () => Land.bodies().filter((n) => { const b = Land.body(n); return b && b.hasHeight; });
 
-  return { tipping: tipping, plan: plan, vehicle: vehicle, minSlope: minSlope, reachable: reachable, field: field, bodies: bodies, MODES: MODES };
+  return { refine: refine, tipping: tipping, plan: plan, vehicle: vehicle, minSlope: minSlope, reachable: reachable, field: field, bodies: bodies, MODES: MODES };
 });

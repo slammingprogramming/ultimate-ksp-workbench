@@ -6,12 +6,11 @@
  *  - a core hotter than its part gives up E x CoreEnergyMultiplier x CoreToPartRatio x CoolantTransferMultiplier per second, and above the goal temperature the active radiators
  *    on the vessel carry away their summed maxEnergyTransfer (kW), but never more than the energy above the goal;
  *  - the converter's output is scaled by ThermalEfficiency(core temperature); it shuts down when the part itself passes DefaultShutoffTemp x maxTemp.
- * Not modelled: how fast the radiator part itself can radiate the heat it receives into space (that needs the part's surface area, which is in the model mesh, not in a file),
- * the part's own heating and cooling, sunlight and atmosphere. So the radiator numbers are the game's transfer limits; check the radiator's temperature in the game. */
+ * The radiator part's own radiation into space is modelled with its drag-cube surface (radiatorOwn, radiatorLimit); sunlight, the planet's heat and the atmosphere are not. */
 (function (root, factory) {
-  if (typeof module === 'object' && module.exports) module.exports = factory(require('./heat-data.js'));
-  else root.KSPHeat = factory(root.KSPHeatData);
-})(typeof self !== 'undefined' ? self : this, function (HD) {
+  if (typeof module === 'object' && module.exports) module.exports = factory(require('./heat-data.js'), require('./flight-data.js'));
+  else root.KSPHeat = factory(root.KSPHeatData, root.KSPFlightData);
+})(typeof self !== 'undefined' ? self : this, function (HD, FD) {
   'use strict';
 
   const SPECIFIC = 800;                       // kJ per tonne and kelvin (Physics.cfg standardSpecificHeatCapacity)
@@ -45,7 +44,7 @@
   /** Total transfer capacity (kW) and electric draw (charge per second) of a list of radiators [{id, count}]. */
   function radiators(list) {
     let cap = 0, ec = 0, mass = 0, cost = 0;
-    for (const r of list || []) { const p = HD.parts[r.id]; if (!p || !p.radiator) continue; cap += p.radiator.max * r.count; ec += p.radiator.ec * r.count; mass += p.mass * r.count; }
+    for (const r of list || []) { const p = HD.parts[r.id]; if (!p || !p.radiator) continue; cap += capacity(r.id) * r.count; ec += p.radiator.ec * r.count; mass += p.mass * r.count; }
     return { capacity: cap, ec: ec, mass: mass, cost: cost };
   }
 
@@ -95,12 +94,50 @@
       shutdown: T === null || T >= (p.core.CoreShutdownTemp || Infinity), overheat: T === null || T >= p.maxTemp * ((conv && conv.shutoff) || 1), holdsGoal: holdsGoal, capacity: o.capacity || 0, src: src };
   }
 
+  // ---- the radiator part's own radiation into space ---------------------------------------------------------------------------------------
+  // Heat the active radiator takes off a core ends up in the radiator part; that part loses it by radiating from its skin (FlightIntegrator.UpdateRadiation:
+  // sigma * (T^4 - background^4) * emissiveConstant * 0.001 * area, kW) and passes it from its core to the skin by conduction (PrecalcConduction: area *
+  // 120 * 10 * conductivity * 0.5 * 0.005 * skinInternalConductionMult kW per K). Area = the six faces of the part's drag cube; sunlight and planet heat are left out.
+  const SIGMA = 5.670373e-8;
+  function radiatorBody(id) {
+    const fd = FD && FD.parts[id], K = FD && FD.physics.thermal;
+    if (!fd || !fd.cubes || !fd.cubes.length || !K) return null;
+    const th = fd.th || {};
+    let area = 0; for (let k = 0; k < 6; k++) area += fd.cubes[0].f[k * 3];
+    const maxT = th.maxTemp === undefined ? 2000 : th.maxTemp;
+    return { area: area, emissive: th.emissive === undefined ? 0.4 : th.emissive, maxT: maxT, skinMax: th.skinMaxTemp === undefined || th.skinMaxTemp < 0 ? maxT : th.skinMaxTemp,
+      conduct: area * K.conductionFactor * 10 * (th.cond === undefined ? 0.12 : th.cond) * 0.5 * K.skinInternalConductionFactor * (th.skinIntMult === undefined ? 1 : th.skinIntMult), bg: K.spaceTemperature };
+  }
+
+  /** Temperatures of one radiator part passing `load` kW to space: { skinT, coreT, area, over } (null when the part has no thermal data). opts.bg: the temperature it radiates to (K, default 4). */
+  function radiatorOwn(id, load, opts) {
+    const b = radiatorBody(id); if (!b) return null;
+    const bg = opts && opts.bg !== undefined ? opts.bg : b.bg;
+    const skinT = Math.pow(load / (SIGMA * b.emissive * 0.001 * b.area) + Math.pow(bg, 4), 0.25), coreT = skinT + load / Math.max(1e-9, b.conduct);
+    return { skinT: skinT, coreT: coreT, area: b.area, skinMax: b.skinMax, maxT: b.maxT, over: skinT > b.skinMax || coreT > b.maxT };
+  }
+
+  /** The most heat (kW) one radiator part can radiate before its skin or core passes its limit; null without data. */
+  function radiatorLimit(id, opts) {
+    const b = radiatorBody(id); if (!b) return null;
+    let lo = 0, hi = 1e9;
+    for (let i = 0; i < 80; i++) { const mid = (lo + hi) / 2, r = radiatorOwn(id, mid, opts); if (r.over) hi = mid; else lo = mid; }
+    return lo;
+  }
+
+  /** What one radiator really carries: the game's transfer limit, or less when the part itself cannot radiate that much into space before it overheats. */
+  function capacity(id) {
+    const p = HD.parts[id]; if (!p || !p.radiator) return 0;
+    const own = radiatorLimit(id);
+    return own === null ? p.radiator.max : Math.min(p.radiator.max, own);
+  }
+
   /** The fewest radiators of one kind that keep the core at its goal temperature (the best efficiency in these parts' curves), counting up to `max`. */
   function radiatorsNeeded(id, radiatorId, opts) {
     const o = opts || {}, r = HD.parts[radiatorId];
     if (!r || !r.radiator) return null;
     for (let n = 0; n <= (o.max || 60); n++) {
-      const e = equilibrium(id, Object.assign({}, o, { capacity: n * r.radiator.max }));
+      const e = equilibrium(id, Object.assign({}, o, { capacity: n * capacity(radiatorId) }));
       if (e && e.temp !== null && e.heldAtGoal && !e.overheat) {
         return { count: n, ec: n * r.radiator.ec, mass: n * r.mass, equilibrium: e, kind: radiatorId };
       }
@@ -127,5 +164,5 @@
     return { time: t, reached: false, temp: E / tm };
   }
 
-  return { parts: parts, curve: curve, thermalMass: thermalMass, crew: crew, radiators: radiators, equilibrium: equilibrium, radiatorsNeeded: radiatorsNeeded, warmup: warmup, heatIn: heatIn, passiveLoss: passiveLoss };
+  return { parts: parts, curve: curve, thermalMass: thermalMass, crew: crew, radiators: radiators, equilibrium: equilibrium, radiatorsNeeded: radiatorsNeeded, radiatorOwn: radiatorOwn, capacity: capacity, radiatorLimit: radiatorLimit, warmup: warmup, heatIn: heatIn, passiveLoss: passiveLoss };
 });

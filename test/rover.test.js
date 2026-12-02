@@ -159,3 +159,16 @@ test('the rover plan can leave the terrain noise out, and with it the cells are 
   const r1 = Rover.plan('Mun', A, B, { maxSlope: 20, mode: 'fast' }), r0 = Rover.plan('Mun', A, B, { maxSlope: 20, mode: 'fast', rough: false });
   assert.ok(r1.ok && r0.ok && r1.timeS > r0.timeS, 'rougher ground is slower');
 });
+
+test('refine: on exact ground the route goes through the one gap in a ridge, and a wall nothing can cross gives no route', () => {
+  // a ridge 800 m high across the way, with a low gap at latitude 0
+  const ridge = { height: (lat, lon) => (Math.abs(lon - 0.5) < 0.02 ? (Math.abs(lat) < 0.03 ? 0 : 800) : 0) };
+  const R = 200000, route = [{ lat: 0.1, lon: 0 }, { lat: 0.1, lon: 1 }];      // the coarse route heads straight over the ridge
+  const r = Rover.refine(ridge, R, route, { maxSlope: 25, spacing: 40, halfWidth: 1500 });
+  assert.ok(r.ok, r.reason);
+  const crossing = r.path.filter((p) => Math.abs(p.lon - 0.5) < 0.02);
+  assert.ok(crossing.length && crossing.every((p) => p.alt < 50), 'every point on the ridge line is in the gap: ' + JSON.stringify(crossing.map((p) => [p.lat, p.alt])));
+  assert.ok(r.maxSlope <= 25 && r.distanceKm > 0 && r.timeS > 0);
+  const wall = Rover.refine({ height: (lat, lon) => (Math.abs(lon - 0.5) < 0.02 ? 800 : 0) }, R, route, { maxSlope: 25, spacing: 40, halfWidth: 1500 });
+  assert.ok(!wall.ok && /No chain/.test(wall.reason));
+});

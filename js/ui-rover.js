@@ -244,6 +244,36 @@
               }, 20);
             });
             parts.push(h('div', { class: 'card' }, h('h3', {}, 'The route on the exact ground'), h('div', { class: 'row' }, check), rbox));
+            // the search itself on the exact ground: a corridor around the coarse route, a grid of heights from the game's terrain, the cheapest chain of moves under the slope limit
+            const pbox2 = h('div', {});
+            const plan2 = h('button', { class: 'btn', type: 'button' }, 'Plan the route on the exact ground');
+            plan2.addEventListener('click', () => {
+              plan2.disabled = true; pbox2.replaceChildren(h('p', { class: 'status', role: 'status', text: 'Searching the corridor…' }));
+              setTimeout(() => {
+                try {
+                  const r = Rover.refine(fn, R, main.path, { maxSlope: slopeLimit, mode: s.mode, speed: s.speed, vehicle: veh && veh.ok ? veh : undefined });
+                  if (!r.ok) { pbox2.replaceChildren(h('p', { class: 'status bad', text: r.reason })); }
+                  else {
+                    let worst = 0, cnt = 0;
+                    for (let k = 1; k < r.path.length; k++) {
+                      const pr = Pqs.profile(fn, R, [r.path[k - 1].lat, r.path[k - 1].lon], [r.path[k].lat, r.path[k].lon], 10);
+                      for (const x of pr.slope) { cnt++; if (x > slopeLimit) worst++; }
+                    }
+                    pbox2.replaceChildren(h('div', { class: 'scroll' }, h('table', {}, h('tbody', {}, [
+                      ['Distance', f1(r.distanceKm) + ' km (the cell route: ' + f1(main.distanceKm) + ' km)'],
+                      ['Time', f0(r.timeS / 60) + ' min (the cell route: ' + f0(main.timeS / 60) + ' min)'],
+                      ['Climb and descent', f0(r.climbM) + ' m up, ' + f0(r.descentM) + ' m down'],
+                      ['Steepest move', f1(r.maxSlope) + '° over ' + f0(r.spacing) + ' m; walked every 10 m: ' + (cnt ? Math.round(worst / cnt * 1000) / 10 : 0) + '% of the steps are steeper than ' + slopeLimit + '°'],
+                      ['Search', r.nodes + ' nodes in a corridor ' + f1(r.halfWidthKm * 2) + ' km wide'],
+                    ].map((x) => h('tr', {}, h('th', { text: x[0] }), h('td', { text: x[1] })))))),
+                      h('p', { class: 'hint', text: 'Waypoints (latitude, longitude): ' + r.path.filter((_, i) => i % Math.max(1, Math.ceil(r.path.length / 12)) === 0 || i === r.path.length - 1).map((p) => p.lat.toFixed(3) + ', ' + p.lon.toFixed(3)).join('; ') }));
+                  }
+                } catch (e) { pbox2.replaceChildren(h('p', { class: 'status bad', text: 'The search failed: ' + e.message })); }
+                plan2.disabled = false;
+              }, 20);
+            });
+            parts.push(h('div', { class: 'card' }, h('h3', {}, 'Plan the route on the exact ground'), h('div', { class: 'row' }, plan2), pbox2,
+              h('p', { class: 'hint', text: 'Every node of a corridor around the route above gets its exact height from the game’s terrain generator, and the cheapest chain of moves (same mode and slope limit as above) is found where no move is steeper than the limit over the grid spacing. Bumps smaller than the spacing are not seen; the line above says how much of the result is steeper than the limit when walked every 10 m.' })));
           }
         }
       }
