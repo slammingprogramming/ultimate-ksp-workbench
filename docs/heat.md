@@ -1,0 +1,22 @@
+# Heat and radiators
+
+Drills, converters (the Convert-O-Trons) and RTGs make heat in their core while they run. When the core is hotter than its goal temperature, the vessel's active radiators carry heat away.
+A core that runs hot works badly, and above a limit the converter shuts itself off. The **Heat** tab uses the game's own numbers and rules (read from its code, see
+[RESEARCH](RESEARCH.md) section 11) to answer: where does the core settle, how well does the part work there, and how many radiators hold it at the goal.
+
+## Using it
+
+Pick the part (Convert-O-Tron 250, the small ISRU, the two drills, the RTG), what it is running as, whether an engineer is on board and at what level, and the radiator type and number.
+The page shows the core's temperature, the output as a share of the rated output, whether the radiators hold the goal, their charge draw and mass, a table over 0 to 8 radiators, the
+fewest radiators of each type that hold the goal, and the warm-up time from cold.
+
+Examples from the stock parts: a Convert-O-Tron 250 makes 10 MW of heat at its goal of 1000 K, so one large radiator panel (10 MW) is just enough. The small ISRU cooks itself without
+radiators. A Mini drill needs one small panel.
+
+## What it does not do
+
+* **The radiator part has to radiate the heat into space.** That depends on its surface area, which the game takes from the part's model, not from a file, so the page uses the radiators' transfer limits only. If a radiator glows in the game, add more or shade it.
+* The part's own temperature (it warms from the core and cools to space) is not followed; the shut-off check uses the core temperature.
+* Engine and exhaust heating, aerodynamic heating, sunlight and atmosphere are not included.
+* With no engineer the stock converters and drills run at 5 % of their rated output (the crew bonus base). The game applies the same rule.
+* Not compared with a run in the game yet.

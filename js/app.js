@@ -89,6 +89,8 @@
       scenario: { nodes: [], ut: 0, nextId: 1 },
       tracker: { focus: 'Kerbol', speed: 3600, horizon: 426 * 21600, view: 'top' },
       transfer: { from: 'Kerbin', to: 'Duna', park: '100 km', capture: '100 km', years: 4, enc: { body: 'Kerbin', target: 'Mun', alt: '100 km', capture: '30 km', days: 2 } },
+      heat: { part: 'ISRU', mode: 0, engineer: -1, radiator: 'radPanelLg', count: 0 },
+      rendezvous: { chaser: '', target: '', safe: '', approachFrom: '2 km', maxSpeed: 5, portSpeed: 0.3 },
       network: { horizon: 426 * 21600, stations: {}, custom: [] },
       reentry: { body: 'Kerbin', mode: 'orbit', pe: 30000, ap: 12000000, vinf: 1000, speed: 2300, angle: 6, ballistic: 400, link: 0, heat: 1 },
       planner: { horizon: 2, target: 99.5, minSignal: 20, designHard: false, robust: true, skip: {}, targets: {}, limits: { relays: 0, mass: 0, cost: 0 }, whatif: { body: 'Kerbin', n: 3, alt: '2863 km', inc: 0, antennas: [{ id: 'stock:RelayAntenna100', count: 1 }] } },

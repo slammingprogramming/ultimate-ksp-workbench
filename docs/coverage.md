@@ -20,15 +20,15 @@ systems, and checking each against the code in this repository. **Done** means t
 | Rover travel | wheel motors, terrain | partial | rover.js | the route search on the exact ground (it is only checked on it, see [terrain](terrain.md)); traction on the real surface |
 | Terrain | `PQS` modules | partial | pqs.js, landing.js, rough-data.js | exact heights are ported for the main modules; map decals, the KSC flat area, land classes, Minmus; the offset/ocean/noise modules of the small worlds are applied but unchecked |
 | Power | `ModuleDeployableSolarPanel`, `ModuleGenerator`, `ModuleAlternator`, RTG, fuel cells | done | energy.js | `ModuleActiveRadiator`, `ModuleDeployableRadiator` (heat rejection), alternators |
-| Heat management | `ModuleCoreHeat`, `ModuleActiveRadiator`, `ModuleDeployableRadiator`, `ModuleHeatEffects` | **not modelled** | | core temperature of engines and reactors, radiators |
+| Heat management | `ModuleCoreHeat`, `ModuleActiveRadiator`, `ModuleDeployableRadiator`, `ModuleHeatEffects` | partial | heat.js | core heat of drills, converters and RTGs and the radiators that cool them are done (see [heat](heat.md)); the radiator's own radiation to space, engine and exhaust heat, `ModuleHeatEffects` |
 | Life support | none in stock | not applicable | | |
 | Crew | `ModuleCommand`, `ModuleExperienceManagement`, `ModuleSAS`, `ModuleReactionWheel`, `ModuleTripLogger` | partial | craft.js (crew mass), career.js (hire cost) | torque of reaction wheels and SAS holds as control power, experience effects beyond science |
 | Science | `ModuleScienceExperiment`, `ModuleScienceContainer`, `ModuleScienceLab`, `ModuleScienceConverter`, `ModuleEnviroSensor`, `ModuleGPS` | done for science values | career.js, landing.js | lab data transfer rates, converter scheduling, instrument ec use |
 | Breaking Ground | `ModuleGroundExperiment`, `ModuleGroundSciencePart`, `ModuleGroundExpControl`, ROCs | done for deployed science | career.js, landing.js | ROC placement from the save's `ROCSeed` (see below) |
 | Resources and mining | `ModuleResourceHarvester`, `ModuleResourceConverter`, `ModuleResourceScanner`, `ModuleOrbitalSurveyor`, asteroids, comets | partial | netplan.js, career.js | the seeded ore map (`GameSeed`, see below), drill heating, asteroid and comet drilling |
 | Contracts, career, finance | `ProgressTracking`, contracts, strategies, facilities | partial | career.js | contract generation, reputation formulas for individual contracts |
-| Docking and grappling | `ModuleDockingNode`, `ModuleGrappleNode` | **not modelled** | | none of the geometry or the rendezvous planning |
-| Rendezvous and manoeuvres | burns, nodes | partial | trajectory.js, transfer.js | rendezvous planner, phasing burns, plane changes by node |
+| Docking and grappling | `ModuleDockingNode`, `ModuleGrappleNode` | partial | rendezvous.js | rendezvous and the final approach are planned (see [rendezvous](rendezvous.md)); port geometry, alignment and grappling are not |
+| Rendezvous and manoeuvres | burns, nodes | partial | trajectory.js, transfer.js, rendezvous.js | non-impulsive burns, node targeting across a sphere-of-influence change |
 | Fairings, cargo, inventory | `ModuleProceduralFairing`, `ModuleCargoBay`, `ModuleInventoryPart`, `ModuleCargoPart` | partial | flightsim.js (fairing mass and shielding) | cargo bay shielding, inventory mass |
 | Parachutes | `ModuleParachute`, `ModuleEvaChute` | partial | aero.js, flightsim.js | opening heights, semi-deployed stage, failures at speed |
 | Lights, animation, variants | many | not needed | | |
@@ -48,7 +48,7 @@ A `persistent.sfs` carries several seeds, and they matter for different things:
 ## Next, in order of what the aim needs
 
 1. Reference flights from the real game (see [calibration](calibration.md)).
-2. Heat: core and skin temperatures, radiators, so that reactors, engines and re-entry can be planned.
-3. Docking and rendezvous planning.
+2. Heat of engines and re-entry (skin, ablators).
+3. Docking port geometry.
 4. The rest of the seeded maps: the terrain modules not ported yet (space-centre flattening, Kerbin's land classes, the small worlds' offset and noise modules, Minmus) and rock placement from `ROCSeed`.
 5. Mod support: read part configs and Module Manager patches for the popular packs; the antenna and planet-pack importers are the template.

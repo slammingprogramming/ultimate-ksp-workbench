@@ -54,7 +54,7 @@ async function main() {
     await page.goto(base);
     await page.waitForSelector('#tabs button');
     const tabs = await page.$$eval('#tabs button', (bs) => bs.map((b) => b.id));
-    assert.deepEqual(tabs, ['tabbtn-chain', 'tabbtn-finder', 'tabbtn-reach', 'tabbtn-scenario', 'tabbtn-tracker', 'tabbtn-planner', 'tabbtn-netplan', 'tabbtn-energy', 'tabbtn-network', 'tabbtn-reentry', 'tabbtn-transfer', 'tabbtn-career', 'tabbtn-missions', 'tabbtn-landing', 'tabbtn-flight', 'tabbtn-rover', 'tabbtn-resources', 'tabbtn-antennas', 'tabbtn-help']);
+    assert.deepEqual(tabs, ['tabbtn-chain', 'tabbtn-finder', 'tabbtn-reach', 'tabbtn-scenario', 'tabbtn-tracker', 'tabbtn-planner', 'tabbtn-netplan', 'tabbtn-energy', 'tabbtn-network', 'tabbtn-reentry', 'tabbtn-transfer', 'tabbtn-rendezvous', 'tabbtn-heat', 'tabbtn-career', 'tabbtn-missions', 'tabbtn-landing', 'tabbtn-flight', 'tabbtn-rover', 'tabbtn-resources', 'tabbtn-antennas', 'tabbtn-help']);
     for (const id of tabs) {
       await page.click('#' + id);
       const panel = '#tab-' + id.replace('tabbtn-', '');
@@ -104,6 +104,29 @@ async function main() {
     await page.click('#tab-transfer button:has-text("Find launch windows")');
     await page.waitForSelector('#tab-transfer table tbody tr', { timeout: 30000 });
     step('launch windows');
+
+    // Rendezvous: a copy of the first orbiting vessel, 40 degrees on, is the target
+    await page.evaluate(() => {
+      const A = window.KSPApp, sc = A.state.scenario, n0 = sc.nodes.find((n) => n.loc && n.loc.type === 'orbit' && !n.loc.elements);
+      const n = JSON.parse(JSON.stringify(n0)); n.id = 9999; n.name = 'Rendezvous target'; n.loc.phase = ((n.loc.phase || 0) + 40) % 360; sc.nodes.push(n);
+      A.commit();
+    });
+    await page.click('#tabbtn-rendezvous');
+    await page.waitForSelector('#tab-rendezvous >> text=Where the two orbits stand', { timeout: 30000 });
+    await page.selectOption('#tab-rendezvous select[aria-label="Target vessel"]', '9999');
+    await page.selectOption('#tab-rendezvous select[aria-label="Chaser vessel"]', { index: 0 });
+    await page.click('#tab-rendezvous button:has-text("Search the cheapest intercept")');
+    await page.waitForSelector('#tab-rendezvous >> text=Burn to match', { timeout: 30000 });
+    assert.ok(!/null|undefined|NaN/.test(await page.innerText('#tab-rendezvous')), 'rendezvous tab shows no null/undefined/NaN');
+    step('rendezvous');
+
+    await page.click('#tabbtn-heat');
+    await page.waitForSelector('#tab-heat >> text=Fewest radiators that hold the goal', { timeout: 30000 });
+    await page.fill('#tab-heat input[aria-label="Number of radiators"]', '1');
+    await page.dispatchEvent('#tab-heat input[aria-label="Number of radiators"]', 'change');
+    await page.waitForSelector('#tab-heat >> text=held at the goal temperature', { timeout: 10000 });
+    assert.ok(!/null|undefined|NaN/.test(await page.innerText('#tab-heat')), 'heat tab shows no null/undefined/NaN');
+    step('heat and radiators');
 
     // Manoeuvre burn + patched conics on the example's first orbiting vessel, then the tracker's mouse and keyboard navigation
     await page.click('#tabbtn-scenario');
