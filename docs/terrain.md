@@ -29,8 +29,8 @@ What is **not** in the port, and where it shows:
 * the flat areas and decals of the space centre and the other launch sites and anomaly sites (a place 5 km from the space centre was 50 to 60 m off);
 * the "land classes" of Kerbin (`PQSLandControl`), which shape the polar ice and the sea floor. Two flags planted at the poles stand at 30.4 m in the game, and the generator gives
   about -1,100 m there. Away from the poles and the space centre the land agrees;
-* the modules `FlattenOcean`, `VertexHeightOffset` and `VertexHeightNoise`, which the small worlds use (Bop, Pol, Moho, Gilly, Dres, Laythe, Eeloo, Ike, Vall, Tylo): their numbers
-  are in the pack but the port does not apply them yet, so those worlds are less exact than Kerbin and the Mun;
+* the worlds other than Kerbin and the Mun are **not checked** against any height from the game (none of the saves has an object on them). The modules they add (`FlattenOcean`,
+  `VertexHeightOffset`, `VertexHeightNoise`) are applied as read from the game's code, but treat those heights as unverified until the game's Data Export mod gives a reference;
 * Minmus (its modules are of a kind not read yet), and the game's mesh resolution.
 
 ## Loading it

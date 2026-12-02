@@ -18,7 +18,7 @@ systems, and checking each against the code in this repository. **Done** means t
 | Rotors and propellers | `ModuleRoboticServoRotor`, `ModuleControlSurface` blade path | partial | aero.js | cyclic and collective are counted for control only, not for trim; flapping and blade stall; servo hinge, piston and rotation servos (`ModuleRoboticServoHinge/Piston`, `ModuleRoboticRotationServo`, `ModuleRoboticController`) |
 | Landing gear, wheels | `ModuleWheelBase`, `ModuleAnimatorLandingGear` | partial | aero.js, rover.js | suspension, steering and braking dynamics, gear speed limits |
 | Rover travel | wheel motors, terrain | partial | rover.js | the route search on the exact ground (it is only checked on it, see [terrain](terrain.md)); traction on the real surface |
-| Terrain | `PQS` modules | partial | pqs.js, landing.js, rough-data.js | exact heights are ported for the main modules; map decals, the KSC flat area, land classes, `FlattenOcean`/`VertexHeightOffset`/`VertexHeightNoise`, Minmus |
+| Terrain | `PQS` modules | partial | pqs.js, landing.js, rough-data.js | exact heights are ported for the main modules; map decals, the KSC flat area, land classes, Minmus; the offset/ocean/noise modules of the small worlds are applied but unchecked |
 | Power | `ModuleDeployableSolarPanel`, `ModuleGenerator`, `ModuleAlternator`, RTG, fuel cells | done | energy.js | `ModuleActiveRadiator`, `ModuleDeployableRadiator` (heat rejection), alternators |
 | Heat management | `ModuleCoreHeat`, `ModuleActiveRadiator`, `ModuleDeployableRadiator`, `ModuleHeatEffects` | **not modelled** | | core temperature of engines and reactors, radiators |
 | Life support | none in stock | not applicable | | |

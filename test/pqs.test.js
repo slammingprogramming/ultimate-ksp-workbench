@@ -77,6 +77,15 @@ test('body: a map plus a simplex module, in module order, with height above the 
   assert.strictEqual(b.radiusMin, -300);
 });
 
+test('body: offset, ocean flattening and plain noise modules apply in order', () => {
+  const map = { w: 4, h: 2, bytes: new Uint8Array(8).fill(0) };
+  const b = Pqs.body([{ cls: 'VertexHeightMap', order: 1, enabled: 1, deformity: 1000, offset: 0 }, { cls: 'VertexHeightOffset', order: 2, enabled: 1, offset: -50 },
+    { cls: 'FlattenOcean', order: 3, enabled: 1, oceanRadius: 0 }], map);
+  assert.strictEqual(b.height(5, 5), 0, 'below the ocean radius is raised to it');
+  const n = Pqs.body([{ cls: 'VertexHeightNoise', order: 1, enabled: 1, noiseType: 0, deformity: 100, seed: 3, frequency: 4, lacunarity: 2, persistance: 0.5, octaves: 3, mode: 1 }], map);
+  assert.ok(Math.abs(n.height(5, 5)) <= 300 && n.height(5, 5) === n.height(5, 5));
+});
+
 test('pack: header, maps and the slope and profile helpers', () => {
   const mods = [{ cls: 'VertexHeightMap', order: 10, enabled: 1, deformity: 1000, offset: 0 }];
   const bytes = Buffer.alloc(16 * 8); for (let y = 0; y < 8; y++) for (let x = 0; x < 16; x++) bytes[y * 16 + x] = y * 30;   // rises towards the north

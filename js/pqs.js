@@ -263,6 +263,16 @@
             s.acc += (h + m.jitterHeight * jtt * h) * m.deformation;
           };
         }
+        // Read from the game's IL, not checked against a game height (Kerbin and the Mun use none of these three): offset adds, the ocean floor is raised to the ocean radius,
+        // and the plain noise module adds its value times the deformity.
+        case 'VertexHeightOffset': return (s) => { s.acc += m.offset; };
+        case 'FlattenOcean': return (s) => { if (s.acc < m.oceanRadius) s.acc = m.oceanRadius; };
+        case 'VertexHeightNoise': {
+          const f = m.noiseType === 1 ? ridged(m.frequency, m.lacunarity, m.octaves, m.seed, m.mode)
+            : m.noiseType === 2 ? billow(m.frequency, m.lacunarity, m.persistance, m.octaves, m.seed, m.mode)
+              : perlin(m.frequency, m.lacunarity, m.persistance, m.octaves, m.seed, m.mode);
+          return (s, x, y, z) => { s.acc += f(x, y, z) * m.deformity; };
+        }
         default: return () => {};
       }
     });
