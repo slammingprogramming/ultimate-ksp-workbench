@@ -5,6 +5,7 @@ All notable changes to KSP CommNet Workbench. Versions follow [Semantic Versioni
 ## [Unreleased]
 
 ### Added (best settings, fixes)
+- **Mission builder** (`js/missionbuild.js`, `js/ui-missionbuild.js`, a card on the Mission files tab): write a Making History `persistent.mission` from a chain of steps; the file has no checksum, and the flow table is computed. Walked with the reader before download. Not tested in the game.
 - **Best settings tab** (`js/optimize.js`, `js/ui-optimize.js`, `js/staging.js`; docs/optimization.md): one search engine that works on the game's slider steps, and calculators for the wheel sliders (spring, damper, brake, steering limiter for a speed), take-off rotation (speed and pitch), servo speed/limit/damping, and the staging delta-v split for the lightest rocket, plus a map of every other optimiser in the app. The Rendezvous tab gains "Find the best magnet strength and closing speed".
 - **Docking port faces** are solid discs of the port's size: a fast approach bumps before capture (assumed restitution 0.25; collider meshes not read).
 ### Fixed

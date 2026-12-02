@@ -138,6 +138,9 @@ async function main() {
     await page.waitForSelector('#tab-missionfile >> text=Next: Reach 5 km', { timeout: 10000 });
     await page.click('#tab-missionfile input[aria-label^="Altitude"]');
     await page.waitForSelector('#tab-missionfile >> text=The mission has ended: success', { timeout: 10000 });
+    await page.click('#tab-missionfile button:has-text("Build the file")');
+    await page.waitForSelector('#tab-missionfile .status.ok:has-text("Built")', { timeout: 10000 });
+    assert.ok(!/null|undefined|NaN/.test(await page.innerText('#tab-missionfile')), 'mission builder shows no null/undefined/NaN');
     step('mission files');
 
     // Manoeuvre burn + patched conics on the example's first orbiting vessel, then the tracker's mouse and keyboard navigation

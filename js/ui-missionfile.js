@@ -37,7 +37,8 @@
       const parts = [h('div', { class: 'card' }, h('h2', { text: 'Mission files (Making History)' }),
         h('p', { class: 'hint', text: 'Load a mission you made or downloaded: the file is persistent.mission inside its folder (KSP/saves/<save>/Missions/<name>/, or GameData/SquadExpansion/MakingHistory/Missions/<name>/ for the stock ones). The app lists the objectives in order, what each test asks for, the vessels the mission spawns with their build rules, and the score on offer, and checks your rockets (imported on the Missions tab) against the rules. It reads the file; it does not run the mission. Nothing is uploaded.' }),
         h('div', { class: 'row' }, h('button', { class: 'btn small', type: 'button', onclick: () => file.click() }, 'Load mission files…'), file), status)];
-      if (!loaded.length) { out.replaceChildren(...parts); return; }
+      const bcard = () => (window.KSPMissionBuildUI ? window.KSPMissionBuildUI.card({ state: s, changed: changed }) : null);
+      if (!loaded.length) { out.replaceChildren(...parts.concat([bcard()]).filter(Boolean)); return; }
       if (!loaded.some((m) => m.id === s.sel)) s.sel = loaded[0].id;
       const m = loaded.find((x) => x.id === s.sel);
       const pick = h('select', { 'aria-label': 'Mission' }, loaded.map((x) => h('option', { value: x.id, text: x.title + (x.difficulty ? ' (' + x.difficulty + ')' : '') })));
@@ -96,7 +97,7 @@
             h('td', { text: n.tests.map((t) => t.text).concat(n.actions.filter((a) => a.module !== 'ActionMissionScore' && a.module !== 'ActionDialogMessage').map((a) => a.text)).join('; ') || (n.description || '') }),
             h('td', { class: 'num', text: n.score ? String(n.score) : '' })))))),
         h('p', { class: 'hint', text: 'Steps follow the connectors from the start node; a mission with branches lists every branch, so the score on offer is the sum over all of them, not what one run earns. Logic blocks (and, or, then) and restarts are not evaluated.' })));
-      out.replaceChildren(...parts);
+      out.replaceChildren(...parts.concat([bcard()]).filter(Boolean));
     }
     render();
     return { update: render };

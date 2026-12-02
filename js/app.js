@@ -89,7 +89,7 @@
       scenario: { nodes: [], ut: 0, nextId: 1 },
       tracker: { focus: 'Kerbol', speed: 3600, horizon: 426 * 21600, view: 'top' },
       transfer: { from: 'Kerbin', to: 'Duna', park: '100 km', capture: '100 km', years: 4, enc: { body: 'Kerbin', target: 'Mun', alt: '100 km', capture: '30 km', days: 2 } },
-      missionfile: { sel: '', check: {} },
+      missionfile: { sel: '', check: {}, build: null },
       heat: { part: 'ISRU', mode: 0, engineer: -1, radiator: 'radPanelLg', count: 0 },
       rendezvous: { chaser: '', target: '', safe: '', approachFrom: '2 km', maxSpeed: 5, portSpeed: 0.3, dock: { a: 'dockingPort2', b: 'dockingPort2', mA: 10, mB: 10, craftA: null, craftB: null, lateral: 0.1, angle: 2, roll: 0, speed: 0.2, closing: 0.1, tweak: 100, lever: 1, spread: 2 } },
       network: { horizon: 426 * 21600, stations: {}, custom: [] },
