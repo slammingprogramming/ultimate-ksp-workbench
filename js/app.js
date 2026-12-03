@@ -98,7 +98,7 @@
       career: { state: null, ledger: [], goals: [], body: 'Mun', nextId: 1, title: '', draft: null, open: {} },
       missions: { crafts: [], list: [], sel: 0, nextId: 1 },
       flight: { crafts: [], sel: 0, nextId: 1, body: 'Kerbin', alt: 3000, speed: 150, fuel: 1, mode: 'atmosphere', gear: 'up', blade: null, bladeMode: 'auto', rpm: null, ascent: { target: null, qMax: 25, kick: 0, maxG: 3.5, start: 'auto', stage: true }, descent: { orbit: null, pe: 30, fuel: 10, alpha: null, stop: 5 }, landing: { fuel: 20, alt: 70, brake: 0.4, obstacle: 15 }, takeoffPitch: 8, mu: 0.03, route: null },
-      resources: { gameSeed: null, abundance: 1, body: 'Mun', lat: 0, lon: 0, title: '', step: 4, hint: '' },
+      resources: { gameSeed: null, abundance: 1, body: 'Mun', lat: 0, lon: 0, title: '', step: 4, hint: '', rockBody: 'Mun', rockBiome: '', rockArea: 1, rocSeed: null, rockLat: 0, rockLon: 0, rockKm: 3 },
       optimize: { body: 'Kerbin', wheels: { bumpH: 0.3, bumpV: 5, brakeV: 10, slope: 0, turnV: 5, sink: 0, lift: 1 }, takeoff: { fuel: 100, alt: 70, mu: 0.03, maxPitch: 15, rate: 4 }, servo: { idx: 0, from: null, to: null, obj: 'fast', maxTime: 10 },
         staging: { dv: 4500, payload: 1, stages: [{ isp: 345, eps: 0.11, engine: 0.5, thrust: 0 }, { isp: 345, eps: 0.11, engine: 1.5, thrust: 0 }] } },
       rover: { body: 'Mun', from: { lat: 0, lon: 0 }, to: { lat: 20, lon: 60 }, maxSlope: 15, mode: 'balanced', speed: 8, ec: 0, water: false, rough: true, pick: 'from', vehicle: null, share: 70, ch: { slope: 0, speed: 5, bump: 0.3, brake: null, descent: 0 } },

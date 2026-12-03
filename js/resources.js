@@ -198,6 +198,30 @@
     return out.gameSeed === null && out.seed === null ? null : out;
   }
 
+  /** Breaking Ground rocks per terrain quad, from LandClassROC.AddScatterMeshController (read with tools/ildump): a quad of `areaKm2` square kilometres (its mesh bounds, x by z in km)
+   * gets n = frequency x area rocks of one type (the rocks of the types that list the quad's biome, each type on its own). A quad with n >= 1 gets floor(n) of them. A quad with
+   * 0 < n < 1 draws Random.Range(1, round(1/n)) (an integer, upper end excluded) and gets exactly one rock when the draw is 1, none otherwise; so the chance of one is 1/(round(1/n) - 1),
+   * and certain when round(1/n) is 1 or 2. The draws come from Unity's Random seeded with the save's ROCSeed plus the hashes of the quad's name and the rock's name; the quad names and
+   * the vertex lattice that picks the spots are NOT ported, so this gives how many rocks to expect, not where they are. Returns { n, expected, chance, whole }. */
+  function rocQuad(frequency, areaKm2) {
+    const n = frequency * areaKm2;
+    if (!(n > 0)) return { n: 0, expected: 0, chance: 0, whole: 0 };
+    if (n >= 1) { const w = Math.floor(n); return { n: n, expected: w, chance: 1, whole: w }; }
+    const r = Math.round(1 / n), p = r <= 2 ? 1 : 1 / (r - 1);
+    return { n: n, expected: p, chance: p, whole: 0 };
+  }
+  /** The rocks of a body, from the data's rock list (CD.deployed.rocs), for an optional biome name and a quad area: [{ type, name, frequency, here, perKm2, quad }]. */
+  function rocTable(rocs, body, biome, areaKm2) {
+    const out = [];
+    for (const r of rocs || []) {
+      const b = (r.bodies || []).find((x) => x.body === body);
+      if (!b) continue;
+      const here = !biome || !b.biomes.length || b.biomes.indexOf(biome) >= 0;
+      out.push({ type: r.type, name: r.name, frequency: r.freq, here: here, biomes: b.biomes, small: !!r.small, take: !!r.take, quad: here ? rocQuad(r.freq, areaKm2) : rocQuad(0, areaKm2) });
+    }
+    return out;
+  }
+
   /** A grid of abundances (fractions) over a body: rows from south to north, `step` degrees apart; biomeAt(lat, lon) gives the biome name there (the seed uses its name). */
   function grid(q, step, biomeAt) {
     step = step || 5;
@@ -210,5 +234,5 @@
     return rows;
   }
 
-  return { BODY_ID: BODY_ID, TYPES: TYPES, STOCK: STOCK, kspRandom: kspRandom, noiseGen: noiseGen, parseConfig: parseConfig, abundanceSeed: abundanceSeed, abundance: abundance, seedsFromSave: seedsFromSave, grid: grid };
+  return { BODY_ID: BODY_ID, TYPES: TYPES, STOCK: STOCK, kspRandom: kspRandom, noiseGen: noiseGen, parseConfig: parseConfig, abundanceSeed: abundanceSeed, abundance: abundance, seedsFromSave: seedsFromSave, grid: grid, rocQuad: rocQuad, rocTable: rocTable };
 });

@@ -612,6 +612,22 @@ def pqs_maps(scene, facts, out_dir):
     return index
 
 
+def pqs_levels(scene):
+    """The terrain sphere of each body (the PQS component): radius and the quad levels (minLevel, maxLevel). Breaking Ground rocks sit on the quads of the deepest level.
+    Layout read from the class's field order: two object pointers, seed, radius, four bools, six materials, a list of materials, two floats, two bools, minLevel, maxLevel."""
+    out = {}
+    for name, r, cls, go, gp, off, end, pid in scene.behaviours({'PQS'}):
+        R = _R(r['data'], off)
+        try:
+            R.p += 24; seed = R.i(); radius = R.dd(); R.p += 16 + 72
+            n = R.i(); R.p += 12 * n
+            R.f(); R.f(); R.b(); R.b()
+            out[go] = {'radius': radius, 'minLevel': R.i(), 'maxLevel': R.i()}
+        except Exception as e:
+            print('  (could not read the PQS of %s: %s)' % (go, e))
+    return out
+
+
 def main(ksp, out_json=None, terrain_dir=None):
     data_dir = os.path.join(ksp, 'KSP_x64_Data')
     files = _plain_files(data_dir)
@@ -685,6 +701,9 @@ def main(ksp, out_json=None, terrain_dir=None):
         mi = pqs_maps(scene, pq, terrain_dir)
         json.dump({k: v['radius'] for k, v in facts['bodies'].items() if 'radius' in v}, open(os.path.join(terrain_dir, 'radii.json'), 'w'))
         json.dump(pq, open(os.path.join(terrain_dir, 'noise.json'), 'w'))
+        lv = pqs_levels(scene)
+        json.dump(lv, open(os.path.join(terrain_dir, 'levels.json'), 'w'))
+        print('  quad levels (maxLevel) of %d terrain spheres written to levels.json: %s' % (len(lv), ', '.join('%s %d' % (k, v['maxLevel']) for k, v in sorted(lv.items()))))
         print('  terrain modules for %d bodies written to noise.json, %d module maps to %s/maps (maps.json)' % (len(pq), len(mi), terrain_dir))
 
 

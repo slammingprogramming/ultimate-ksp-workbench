@@ -252,6 +252,10 @@ async function main() {
     await page.check('#tab-career input[aria-label="Leadership Initiative active"]');
     await page.waitForSelector('#tab-career input[aria-label="Leadership Initiative commitment percent"]', { timeout: 10000 });
     step('milestones and strategies');
+    await page.click('#tab-career summary:has-text("Which contracts to expect")');
+    await page.waitForSelector('#tab-career tr:has-text("Part Test") >> text=%', { timeout: 10000 });
+    assert.ok(!/null|undefined|NaN/.test(await page.innerText('#tab-career')), 'career tab shows no null/undefined/NaN');
+    step('contract weights');
     await page.click('#tabbtn-landing');
     await page.selectOption('#tab-landing select[aria-label="Body"]', 'Duna');
     await page.fill('#tab-landing input[aria-label="Landing tilt"]', '8');
@@ -362,6 +366,17 @@ async function main() {
     assert.match(await page.innerText('#tab-resources'), /GameSeed 844117190/);
     assert.ok(!/null|undefined|NaN/.test(await page.innerText('#tab-resources')), 'resources tab shows no null/undefined/NaN');
     step('resources tab');
+    await page.waitForSelector('#tab-resources >> text=Surface rocks (Breaking Ground)', { timeout: 10000 });
+    await page.selectOption('#tab-resources select[aria-label="Body for rocks"]', 'Pol');
+    await page.waitForSelector('#tab-resources tr:has-text("Yellow Stones")', { timeout: 10000 });
+    step('rocks to expect');
+    await page.selectOption('#tab-resources select[aria-label="Body for rocks"]', 'Mun');
+    await page.fill('#tab-resources input[aria-label="rock seed"]', '705701930');
+    await page.dispatchEvent('#tab-resources input[aria-label="rock seed"]', 'change');
+    await page.click('#tab-resources button:has-text("Find rocks")');
+    await page.waitForSelector('#tab-resources >> text=ground quads of Mun', { timeout: 15000 });
+    assert.ok(!/null|undefined|NaN/.test(await page.innerText('#tab-resources')), 'rock search shows no null/undefined/NaN');
+    step('rock quads');
 
     // Planner budget fields are there and keep their value
     await page.click('#tabbtn-planner');

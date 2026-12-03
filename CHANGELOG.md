@@ -4,6 +4,12 @@ All notable changes to KSP CommNet Workbench. Versions follow [Semantic Versioni
 
 ## [Unreleased]
 
+### Added (rocks and contracts)
+- **Rock quads** (`js/rocs.js`, Resources tab "Which ground quads hold rocks"): the game's cube-sphere quads (names, geometry, the deepest level of each body, the area it measures), the biome rule and the seeded count and roll, run for every quad around a point with a save's rock seed. The spot inside a quad is not computed (the draws after `Random.rotation` are in Unity's native code); nothing was compared with a rock in the game. `tools/unityscan` now writes `levels.json` (the quad levels).
+- **Contract batches** (Career tab): contracts made in one refresh share their weights, so a batch is checked against the weights of the save and the totals that would have explained it are listed; why contract details cannot be ported (a random GUID is mixed into their seed) is in the docs.
+- **Surface rocks to expect** (Resources tab, `Resources.rocQuad`/`rocTable`): the game's rule for how many Breaking Ground rocks of each type a quad gets (frequency x area, with the one-rock roll below one), per body, biome and area. The exact spots are not computed: the quad names and vertex lattice that place them are not ported (docs/resources.md, RESEARCH).
+- **Contract weights** (Career tab, `js/contracts.js`): the weights the game uses to pick the type of each new contract, how accepting and declining move them, the chance of each type on one pick, and the replay of the pick from a contract's seed (exact: 11 of 11 offers of a save with default weights). Which contract comes next cannot be predicted: the game seeds each refresh from the computer's clock.
+
 ### Added (best settings, fixes)
 - **Mission builder** (`js/missionbuild.js`, `js/ui-missionbuild.js`, a card on the Mission files tab): write a Making History `persistent.mission` from a chain of steps; the file has no checksum, and the flow table is computed. Walked with the reader before download. Not tested in the game.
 - **Best settings tab** (`js/optimize.js`, `js/ui-optimize.js`, `js/staging.js`; docs/optimization.md): one search engine that works on the game's slider steps, and calculators for the wheel sliders (spring, damper, brake, steering limiter for a speed), take-off rotation (speed and pitch), servo speed/limit/damping, and the staging delta-v split for the lightest rocket, plus a map of every other optimiser in the app. The Rendezvous tab gains "Find the best magnet strength and closing speed".

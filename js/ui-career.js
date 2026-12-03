@@ -10,6 +10,7 @@
   const Parsers = window.KSPParsers;
   const CD = window.KSPCareerData;
   const Career = window.KSPCareer;
+  const Contracts = window.KSPContracts;
   const h = App.h;
 
   const money = (x) => (x < 0 ? '−' : '') + Math.round(Math.abs(x)).toLocaleString('en-US');
@@ -43,7 +44,7 @@
 
     function render() {
       const c = career(), s = c.state;
-      out.replaceChildren(...[stateCard(c, s), financeCard(c, s), facilityCard(c, s), techCard(c, s), milestoneCard(c, s), strategyCard(c, s), hireCard(c, s), scienceCard(c, s), contractCard(c, s)].filter(Boolean));
+      out.replaceChildren(...[stateCard(c, s), financeCard(c, s), facilityCard(c, s), techCard(c, s), milestoneCard(c, s), strategyCard(c, s), hireCard(c, s), scienceCard(c, s), contractCard(c, s), mixCard(c)].filter(Boolean));
       keepOpen(out, c);
     }
     /** A card the user opened or closed stays that way when the tab redraws after an edit. */
@@ -348,6 +349,44 @@
               changed();
             } }, 'Plan reward'))))))),
         h('p', { class: 'hint', text: 'Advances (' + money(adv) + ' in total) were already paid when you accepted the active ones.' }));
+    }
+
+    // ---- which contracts the game will offer: the weights --------------------------------------------------------
+    function mixCard(c) {
+      if (!Contracts) return null;
+      const m = c.mix || (c.mix = { weights: {}, types: null, contracts: [], loaded: '' });
+      const file = h('input', { type: 'file', accept: '.sfs,.txt', 'aria-label': 'KSP save for the contract weights' });
+      file.addEventListener('change', () => {
+        const f = file.files && file.files[0];
+        if (!f) return;
+        f.text().then((text) => {
+          const r = Contracts.fromSave(text);
+          if (!r) { status.className = 'status bad'; status.textContent = 'That save has no contract system (it needs a career or science save).'; return; }
+          m.weights = r.weights; m.types = r.types; m.contracts = r.contracts.map((x) => ({ type: x.type, seed: x.seed, state: x.state, finished: x.finished })); m.loaded = f.name;
+          changed();
+        });
+      });
+      const types = m.types && m.types.length ? m.types : Contracts.TYPES;
+      const rows = Contracts.mix(m.weights, types);
+      const replay = m.contracts.length ? Contracts.replay({ weights: m.weights, types: types, contracts: m.contracts }) : [];
+      const same = replay.filter((x) => x.same).length;
+      const W = Contracts.W;
+      const batches = m.contracts.length ? Contracts.batches({ weights: m.weights, types: types, contracts: m.contracts }).filter((b) => b.contracts.length > 1 || !b.same) : [];
+      return h('details', { class: 'card' },
+        h('summary', { text: 'Which contracts to expect (weights)' }),
+        h('p', { class: 'hint', text: 'Each time the game makes a contract it first picks the type by weight: every type starts at ' + W.def + ', accepting one adds ' + W.accept + ', declining or letting one lapse takes ' + (-W.decline) + ', and the weight stays between ' + W.min + ' and ' + W.max + '. So taking the kind you want makes more of them appear, and declining the rest thins them out. Which exact contract is offered next cannot be predicted from a save: the game seeds each refresh from the clock of your computer (the seed is saved only with a contract that exists), and the details of the contract (body, parameters) then depend on your whole game. Load a save to see its own weights.' }),
+        h('div', { class: 'row' }, field('persistent.sfs (the weights live in it)', file)),
+        m.loaded ? h('p', { class: 'status ok', role: 'status', text: 'Weights from ' + m.loaded + '. ' + (replay.length ? 'The first pick for the seed of each of its ' + replay.length + ' contracts gives the saved type for ' + same + ' of them (it is exact while the weights have not moved since the contract was made, so a lower figure only shows how far they have drifted).' : '') }) : null,
+        h('div', { class: 'scroll' }, h('table', {},
+          h('thead', {}, h('tr', {}, ['Contract type', 'Weight', 'Chance on one pick', 'Accepts to reach the cap'].map((t, i) => h('th', { class: i > 0 ? 'num' : '', text: t })))),
+          h('tbody', {}, rows.map((r) => h('tr', {}, h('td', { text: r.type.replace(/Contract$/, '').replace(/([a-z])([A-Z])/g, '$1 $2') }), h('td', { class: 'num', text: String(r.weight) }),
+            h('td', { class: 'num', text: (r.chance * 100).toFixed(1) + ' %' }), h('td', { class: 'num', text: r.weight >= W.max ? 'at the cap' : String(Contracts.stepsTo(r.weight, 'accept').steps) })))))),
+        batches.length ? h('div', { class: 'scroll' }, h('p', { class: 'hint', text: 'Contracts made in one refresh share their weights. A batch the weights of the save explain exactly is marked yes; for the others the weights were different when it was made (you accepted or declined since). A batch also pins down the total of all the weights at that moment: these totals would have given the saved types (the total now is ' + batches[0].currentTotal + ').' }),
+          h('table', {}, h('thead', {}, h('tr', {}, ['Batch', 'Types', 'Fits the weights now', 'Totals that fit then'].map((t) => h('th', { text: t })))),
+            h('tbody', {}, batches.map((b) => h('tr', {}, h('td', { text: b.contracts.length + ' contract' + (b.contracts.length > 1 ? 's' : '') + ', seeds ' + b.seeds[0] + (b.seeds[1] !== b.seeds[0] ? ' to ' + b.seeds[1] : '') }),
+              h('td', { text: Array.from(new Set(b.contracts.map((x) => x.type.replace(/Contract$/, '')))).join(', ') }), h('td', { text: b.same ? 'yes' : 'no' }),
+              h('td', { text: b.totals.length ? (b.totals.length >= 12 ? 'many (any from ' + b.totals[0] + ')' : b.totals.join(', ')) : 'none: not made by this rule (another list of types?)' })))))) : null,
+        h('p', { class: 'hint', text: 'A chance is for the first pick only: a type that cannot be made at the moment (no suitable vessel, body not reached, tech missing) is refused and the game tries again with the next seed, up to ' + W.attempts + ' times, so the types you can actually be given are more likely than the table says.' }));
     }
 
     render();

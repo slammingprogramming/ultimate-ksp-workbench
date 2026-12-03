@@ -6,7 +6,7 @@ save's **resource seed**, so every save has its own ore map and the same save al
 ## Loading a save
 
 Load the save's `persistent.sfs` (or type the seed). The tab reads `GameSeed` from the `ResourceScenario` (`RESOURCE_SETTINGS`) and the *Resource Abundance* setting of the
-difficulty options. Other seeds in a save are shown too: `Seed`, and `ROCSeed` / `ROCMissionSeed` for the Breaking Ground rocks (rock placement is not computed yet).
+difficulty options. Other seeds in a save are shown too: `Seed`, and `ROCSeed` / `ROCMissionSeed` for the Breaking Ground rocks (how many rocks to expect is computed, see below; their exact spots are not).
 
 ## What the game does (read from its code)
 
@@ -34,3 +34,18 @@ in the game and compare. Biome locks (the part of the game that hides what you h
 
 Other resources and mods: `KSPResources.parseConfig` reads the `GLOBAL_RESOURCE`, `PLANETARY_RESOURCE` and `BIOME_RESOURCE` nodes of any config file with the same rules. The tab
 uses the stock ore config.
+
+## Surface rocks (Breaking Ground): how many to expect
+
+A second card on the tab lists, for a body (and optionally a biome), the rock types of Breaking Ground with their frequency per square kilometre, whether they grow in that biome, and how many to expect in an area you give. This is the game's rule (`LandClassROC.AddScatterMeshController`, read from the code): the ground is built in square quads, and each quad of a biome gets frequency x area rocks of each type that lists the biome (a whole number of them when that is 1 or more). A quad with less than one rock's worth rolls for a single one, with chance 1 / (round(1 / n) - 1) (certain when round(1 / n) is 1 or 2), so rare rocks are rarer than their frequency alone says.
+
+### Which ground quads hold rocks
+
+With a save's rock seed (loaded with the save, or typed) the same card runs the game's own rule over every ground quad around a point. The game builds the ground of a body as a cube sphere: six faces that split into four, over and over; rocks live only on the quads of the deepest level (about a kilometre across on Kerbin, 1.2 km on the Mun). For each such quad it takes the biome at its centre, every rock type that lists that biome, and the **area the game measures for the quad** (the x extent times the z extent of the quad's mesh box, in km, along the planet's own axes), then gives it `frequency x area` rocks, rolling for one when that is below 1, with Unity's random generator seeded by the rock seed plus the string hashes of the quad's name and of the rock type (all read from the game's code). The table lists the quads that hold rocks, nearest first, with the biome, the area, the rock type and the count.
+
+Things to know:
+
+* The area is measured along the planet's axes, not along the ground, so quads on the faces that look along the equator are thin in that box and get fewer rocks than quads near the poles; the terrain relief inside the quad adds to it. This follows the game's code as read; load the terrain pack (see [terrain](terrain.md)) so the heights are the game's, otherwise the sphere is bare and the counts are low.
+* **The spot of each rock inside its quad is not computed.** The game picks a random vertex of the quad's 15 x 15 lattice, but only after `Random.rotation`, whose number of draws lives in Unity's native code and cannot be read here. The quad is the answer: look inside it.
+* Nothing was compared with a rock in the game (the saves hold no rock positions). The quad names assume the terrain object carries the body's name; if the table is empty where rocks stand, that is the first thing to check.
+* The graphics setting for terrain detail does not change which quads hold rocks (the deepest level always exists near you), but a TERRAIN preset file that changes the lattice would.

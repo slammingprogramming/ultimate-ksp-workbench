@@ -97,3 +97,14 @@ test('a save gives its seeds', () => {
   assert.strictEqual(r.abundance, 0.75);
   assert.strictEqual(R.seedsFromSave('nothing'), null);
 });
+
+test('rocks per quad follow the rule of the game', () => {
+  assert.strictEqual(R.rocQuad(5, 3.2).whole, 16);
+  assert.strictEqual(R.rocQuad(0, 3).expected, 0);
+  assert.strictEqual(R.rocQuad(0.5, 1.2).chance, 1);               // n = 0.6: round(1/n) = 2, Range(1,2) is always 1
+  assert.ok(Math.abs(R.rocQuad(0.1, 2).chance - 1 / 4) < 1e-12);   // n = 0.2: round(1/n) = 5, one in four
+  assert.ok(Math.abs(R.rocQuad(0.1, 0.1).chance - 1 / 99) < 1e-12);
+  const t = R.rocTable([{ type: 'A', name: 'A', freq: 1, bodies: [{ body: 'Mun', biomes: ['Poles'] }] }], 'Mun', 'Midlands', 2);
+  assert.strictEqual(t.length, 1); assert.strictEqual(t[0].here, false); assert.strictEqual(t[0].quad.expected, 0);
+  assert.strictEqual(R.rocTable([{ type: 'A', name: 'A', freq: 1, bodies: [{ body: 'Mun', biomes: ['Poles'] }] }], 'Mun', 'Poles', 2)[0].quad.whole, 2);
+});
