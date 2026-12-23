@@ -643,7 +643,33 @@
     return rows;
   }
 
+  // ---- Kerbal experience (KerbalRoster, read with tools/ildump) ------------------------------------------------------------------------------------------------------------
+  // A flight's log entries give experience: for every body visited, the best entry there counts (type value x the body's recovery value), the value being the "home" one on the
+  // home world and the "away" one elsewhere; a flight that ends in death counts for nothing. Levels come at 2, 8, 16, 32 and 64 points. [away, home]; zero means no points that side.
+  const XP_TYPES = { PlantFlag: [2.5, 0], Land: [2.3, 0], Flight: [2, 1], Suborbit: [0, 1], Flyby: [1, 1.5], Escape: [1, 0], Orbit: [1.5, 2] };
+  const XP_LEVELS = [2, 8, 16, 32, 64];
+  function xpValue(type, body, home) {
+    const t = XP_TYPES[type], b = CD.bodyScience[body];
+    if (!t || !b) return 0;
+    return t[body === (home || 'Kerbin') ? 1 : 0] * b.recovery;
+  }
+  /** events: [{ type, body }] of one flight (a flight ending in 'Die' scores nothing). Returns { total, rows: [{ body, type, xp }] }: per body the best entry. */
+  function flightXP(events, home) {
+    const best = {};
+    let died = false;
+    for (const e of events || []) {
+      if (e.type === 'Die') { died = true; continue; }
+      const v = xpValue(e.type, e.body, home);
+      if (v > 0 && (!best[e.body] || best[e.body].xp < v)) best[e.body] = { body: e.body, type: e.type, xp: v };
+    }
+    const rows = died ? [] : Object.values(best);
+    return { total: rows.reduce((s2, r) => s2 + r.xp, 0), rows: rows };
+  }
+  /** The experience level (0-5) of a total: the number of thresholds reached. */
+  function xpLevel(xp) { let l = 0; while (l < XP_LEVELS.length && xp >= XP_LEVELS[l]) l++; return l; }
+
   return {
+    XP_TYPES: XP_TYPES, XP_LEVELS: XP_LEVELS, xpValue: xpValue, flightXP: flightXP, xpLevel: xpLevel,
     hireCost: hireCost, CRAFT_LIMITS: CRAFT_LIMITS, fitsSize: fitsSize,
     transmitBonus: transmitBonus, transmitValue: transmitValue, SCIENCE_SIGNAL: SCIENCE_SIGNAL,
     strategyEffect: strategyEffect, strategyTable: strategyTable, strategyCost: strategyCost,

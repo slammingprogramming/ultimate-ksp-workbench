@@ -44,7 +44,7 @@
 
     function render() {
       const c = career(), s = c.state;
-      out.replaceChildren(...[stateCard(c, s), financeCard(c, s), facilityCard(c, s), techCard(c, s), milestoneCard(c, s), strategyCard(c, s), hireCard(c, s), scienceCard(c, s), labCard(c), contractCard(c, s), mixCard(c)].filter(Boolean));
+      out.replaceChildren(...[stateCard(c, s), financeCard(c, s), facilityCard(c, s), techCard(c, s), milestoneCard(c, s), strategyCard(c, s), hireCard(c, s), xpCard(c), scienceCard(c, s), labCard(c), contractCard(c, s), mixCard(c)].filter(Boolean));
       keepOpen(out, c);
     }
     /** A card the user opened or closed stays that way when the tab redraws after an edit. */
@@ -233,6 +233,27 @@
 
     // ---- science ----------------------------------------------------------------------------------------------
     // ---- hiring --------------------------------------------------------------------------------------------
+    /** Kerbal experience: the points of each type of event at each body, and what a planned flight adds. */
+    function xpCard(c) {
+      const X = c.xp || (c.xp = { have: 0, home: 'Kerbin', picked: ['Kerbin:Orbit'] });
+      const bodies = Object.keys(CD.bodyScience), types = Object.keys(Career.XP_TYPES);
+      const picked = new Set(X.picked);
+      const flight = Career.flightXP(X.picked.map((k) => ({ body: k.split(':')[0], type: k.split(':')[1] })), X.home);
+      const total = X.have + flight.total, lvl = Career.xpLevel(total), lv0 = Career.xpLevel(X.have);
+      const cell = (b, t) => {
+        const v = Career.xpValue(t, b, X.home), k = b + ':' + t;
+        return h('td', { class: 'num' }, v > 0 ? h('label', { class: 'chk' }, (() => { const i = h('input', { type: 'checkbox', checked: picked.has(k), 'aria-label': t + ' at ' + b }); i.addEventListener('change', () => { if (i.checked) X.picked.push(k); else X.picked = X.picked.filter((q) => q !== k); changed(); }); return i; })(), ' ' + (Math.round(v * 100) / 100)) : '–');
+      };
+      return h('details', { class: 'card' },
+        h('summary', { text: 'Kerbal experience: points a flight earns' }),
+        h('p', { class: 'hint', text: 'Each body a flight visits counts once, for its best event there: the points of the event type times the body\u2019s recovery value, the "home" figure on the home world and the "away" figure elsewhere (a flight that ends in death counts for nothing). Levels come at ' + Career.XP_LEVELS.join(', ') + ' points. Tick the events of the flight you plan. Not included: the training the Astronaut Complex gives.' }),
+        h('div', { class: 'row' }, field('Points the kerbal has', num(X.have, (v) => { X.have = v === null ? 0 : Math.max(0, v); changed(); })),
+          field('Home world', select(bodies.map((b) => [b, b]), X.home, (v) => { X.home = v; changed(); }))),
+        h('p', { text: 'This flight: ' + (Math.round(flight.total * 100) / 100) + ' points' + (flight.rows.length ? ' (' + flight.rows.map((r) => r.body + ' ' + r.type + ' ' + (Math.round(r.xp * 100) / 100)).join(', ') + ')' : '') + '. Total ' + (Math.round(total * 100) / 100) + ': level ' + lvl + (lvl > lv0 ? ' (up from ' + lv0 + ')' : '') + (lvl < Career.XP_LEVELS.length ? ', next level at ' + Career.XP_LEVELS[lvl] + '.' : ', the highest level.') }),
+        h('div', { class: 'scroll' }, h('table', {}, h('thead', {}, h('tr', {}, [h('th', { text: 'Body' })].concat(types.map((t) => h('th', { class: 'num', text: t }))))),
+          h('tbody', {}, bodies.map((b) => h('tr', {}, [h('td', { text: b })].concat(types.map((t) => cell(b, t)))))))));
+    }
+
     function hireCard(c, s) {
       const crew = s.crew === undefined ? 4 : s.crew;
       const rows = [0, 1, 2, 3, 4, 5].map((k) => [crew + k, Career.hireCost(crew + k, s.diff.loss[0])]);

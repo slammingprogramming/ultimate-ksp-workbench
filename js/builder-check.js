@@ -287,6 +287,15 @@
     const add = (id, severity, text, fix) => list.push({ id: id, severity: severity, text: text, fix: fix || null });
     if (!doc.parts.length) return list;
     const unknown = doc.parts.filter((p) => p.unknown).map((p) => p.name);
+    // items carried in inventories: more than the slots or the volume the part holds, or items that cannot be carried at all
+    const inv = [];
+    an.craft.parts.forEach((cp) => {
+      const rec = cp.stored && cp.db ? FD().parts[cp.db.id.replace(/\./g, '_')] : null, cap = rec && rec.inv;
+      if (!cap) return;
+      const bad = cp.stored.items.filter((x) => x.vol !== null && x.vol < 0).map((x) => x.name);
+      if (cp.stored.slots > cap.slots || cp.stored.vol > cap.vol || bad.length) inv.push((cp.db.title || cp.db.id) + ': ' + cp.stored.slots + ' of ' + cap.slots + ' slots, ' + Math.round(cp.stored.vol) + ' of ' + cap.vol + ' L' + (bad.length ? ', cannot be carried: ' + bad.join(', ') : ''));
+    });
+    if (inv.length) add('inventory', 'warn', 'An inventory holds more than it can: ' + inv.join('; ') + '.');
     const retired = Array.from(new Set(doc.parts.filter((p) => { const d = B.def(p.key); return d && d.dep; }).map((p) => B.def(p.key).t)));
     if (retired.length) add('retired', 'info', 'Retired parts (the game still loads them, but they are gone from the part lists): ' + retired.join(', ') + '.');
     if (unknown.length) add('unknown', 'warn', 'These parts are not in the game data and are kept as they are: ' + Array.from(new Set(unknown)).join(', ') + '.');

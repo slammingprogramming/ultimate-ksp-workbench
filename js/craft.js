@@ -77,8 +77,10 @@
             let m1 = info ? info.mass : 0, c1 = info ? info.cost : 0;
             const inner = it.children.find((c) => c.name === 'PART');
             if (inner) for (const r of inner.children.filter((c) => c.name === 'RESOURCE')) { const a1 = num(val(r, 'amount'), 0), rd = CD.resources[val(r, 'name')] || {}; m1 += a1 * (rd.density || 0); c1 += a1 * (rd.unit || 0); }
-            stored = stored || { mass: 0, cost: 0, items: [] };
-            stored.mass += m1 * q; stored.cost += c1 * q; stored.items.push({ name: nm, quantity: q, known: !!info });
+            stored = stored || { mass: 0, cost: 0, vol: 0, slots: 0, items: [] };
+            stored.mass += m1 * q; stored.cost += c1 * q; stored.items.push({ name: nm, quantity: q, known: !!info, vol: info ? info.vol : null });
+            stored.slots += 1;                                                       // one STOREDPART entry is one slot (a stack of identical items shares it through `quantity`)
+            if (info && info.vol > 0) stored.vol += info.vol * q;
           }
         }
       }

@@ -251,3 +251,5 @@ tr.dim td { opacity: 0.55; }
 .bld .bld-issue.error { border-left-color: #d33; } .bld .bld-issue.warn { border-left-color: #e0a800; } .bld .bld-issue.info { border-left-color: #6a9bd9; }
 .bld .bld-stages { padding-left: 1.4em; margin: 0 0 8px; font-size: .88rem; }
 .bld .chk { display: inline-flex; align-items: center; gap: 4px; font-size: .88rem; }
+.bld .disabled-look { opacity: .45; }
+.bld .visually-hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }

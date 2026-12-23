@@ -25,6 +25,7 @@
     const S = () => App.state.builder;
     let doc = null, an = null, issues = [], stageText = [], status = '';
     let zoom = 1, pan = [0, 0], dragging = null, hover = -1, lastDraw = [];
+    const hist = { undo: [], redo: [], last: '' };      // snapshots of the document (plain data) for undo and redo
     const out = h('div', { class: 'bld' });
     root.append(out);
 
@@ -33,15 +34,36 @@
       const s = S();
       try { doc = s.text ? B.fromCraft(s.text) : B.newDoc({ type: s.type }); } catch (e) { doc = B.newDoc({ type: s.type }); }
       if (!s.text) doc.type = s.type;
+      hist.undo = []; hist.redo = []; hist.last = JSON.stringify(doc);
     }
     let timer = null;
     function changed(skipStage) {
       if (!skipStage && S().auto && doc.parts.length) C.autoStage(doc);
+      const snap = JSON.stringify(doc);
+      if (snap !== hist.last) { hist.undo.push(hist.last); if (hist.undo.length > 100) hist.undo.shift(); hist.redo = []; hist.last = snap; }
       S().text = doc.parts.length ? B.serialize(doc) : '';
       S().type = doc.type;
       App.saveState();
       refresh();
     }
+    function jump(from, to) {
+      if (!from.length) return;
+      to.push(hist.last);
+      hist.last = from.pop();
+      doc = JSON.parse(hist.last);
+      S().sel = -1; status = '';
+      S().text = doc.parts.length ? B.serialize(doc) : ''; S().type = doc.type;
+      App.saveState();
+      refresh();
+    }
+    const undo = () => jump(hist.undo, hist.redo), redo = () => jump(hist.redo, hist.undo);
+    document.addEventListener('keydown', (ev) => {
+      if (!out.isConnected || out.offsetParent === null || !(ev.ctrlKey || ev.metaKey)) return;
+      const tag = (ev.target && ev.target.tagName) || '';
+      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
+      if (ev.key === 'z' || ev.key === 'Z') { ev.preventDefault(); ev.shiftKey ? redo() : undo(); }
+      else if (ev.key === 'y' || ev.key === 'Y') { ev.preventDefault(); redo(); }
+    });
     function refresh() {
       if (timer) clearTimeout(timer);
       timer = setTimeout(() => {
@@ -412,6 +434,7 @@
         h('div', { class: 'row' },
           field('Craft', nameIn),
           field('Hangar', select([['VAB', 'VAB (rocket)'], ['SPH', 'SPH (plane)']], doc.type, (v) => { if (doc.parts.length && !confirm('Start a new, empty craft in the ' + v + '?')) { render(); return; } doc = B.newDoc({ type: v, name: doc.name }); s.sel = -1; changed(true); }, 'Hangar')),
+          btn('Undo', undo, hist.undo.length ? '' : 'disabled-look'), btn('Redo', redo, hist.redo.length ? '' : 'disabled-look'),
           btn('New', () => { if (!doc.parts.length || confirm('Throw away this craft and start a new one?')) { doc = B.newDoc({ type: doc.type }); s.sel = -1; zoom = 1; pan = [0, 0]; changed(true); } }),
           btn('Open .craft…', () => file.click()), file,
           btn('Download .craft', () => {

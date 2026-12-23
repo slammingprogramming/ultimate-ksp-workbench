@@ -458,3 +458,21 @@ test('mission: transfers between different planet systems (Kerbin to Laythe, Mun
   assert.ok(!fromMun.error && fromMun.dv > 0);
   assert.ok(Math.abs(fromMun.dv - fromKerbin.dv) < 1500, 'leaving from the Mun is within a km/s of leaving from Kerbin orbit');
 });
+
+test('Kerbal experience: values per event and body, the best event per body per flight, levels at 2, 8, 16, 32, 64', () => {
+  // a Kerbin orbit is 2 points (home value 2 x Kerbin's recovery value 1): the first level
+  assert.equal(Career.xpValue('Orbit', 'Kerbin'), 2);
+  assert.equal(Career.xpLevel(Career.flightXP([{ type: 'Orbit', body: 'Kerbin' }]).total), 1);
+  // the Mun: away values times its recovery value (2)
+  assert.equal(Career.xpValue('Land', 'Mun'), 4.6);
+  assert.equal(Career.xpValue('PlantFlag', 'Mun'), 5);
+  assert.equal(Career.xpValue('Land', 'Kerbin'), 0, 'landing at home scores nothing');
+  assert.equal(Career.xpValue('Suborbit', 'Mun'), 0, 'a suborbit away from home scores nothing');
+  // only the best entry at each body counts in a flight
+  const f = Career.flightXP([{ type: 'Flyby', body: 'Mun' }, { type: 'Orbit', body: 'Mun' }, { type: 'Land', body: 'Mun' }, { type: 'PlantFlag', body: 'Mun' }, { type: 'Orbit', body: 'Kerbin' }]);
+  assert.equal(f.total, 5 + 2);
+  assert.equal(f.rows.length, 2);
+  // death scores nothing
+  assert.equal(Career.flightXP([{ type: 'Orbit', body: 'Kerbin' }, { type: 'Die', body: 'Kerbin' }]).total, 0);
+  assert.deepEqual([0, 1.99, 2, 7.9, 8, 16, 63, 64, 500].map(Career.xpLevel), [0, 0, 1, 1, 2, 3, 4, 5, 5]);
+});

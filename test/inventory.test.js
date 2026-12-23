@@ -23,3 +23,18 @@ test('items stored in an inventory add their mass and cost to the part; stacks m
   const tank = Craft.summarize(Craft.parseCraft(craft(item('evaJetpack', 1, '\t\t\t\t\tRESOURCE\n\t\t\t\t\t{\n\t\t\t\t\t\tname = EVA Propellant\n\t\t\t\t\t\tamount = 10\n\t\t\t\t\t}\n'))));
   assert.ok(tank.mass > empty.mass + 0.02);
 });
+
+test('inventory use: slots and litres are counted per part, and the builder checks them against what the part holds', () => {
+  const Check = require('../js/builder-check.js');
+  const B = require('../js/builder.js');
+  const c = Craft.parseCraft(craft(item('evaJetpack', 1) + item('evaRepairKit', 3)));
+  assert.equal(c.parts[0].stored.slots, 2);
+  assert.equal(c.parts[0].stored.vol, 17 + 3 * FD.parts.evaRepairKit.cargo.vol);
+  // the Mk1 pod holds 1 slot and 50 L: two items overflow the slots
+  const doc = B.fromCraft(craft(item('evaJetpack', 1) + item('evaRepairKit', 3)));
+  const issue = Check.check(doc, Check.analyze(doc)).find((x) => x.id === 'inventory');
+  assert.ok(issue, 'the overflow is reported');
+  assert.match(issue.text, /2 of 1 slots/);
+  const ok = B.fromCraft(craft(item('evaJetpack', 1)));
+  assert.ok(!Check.check(ok, Check.analyze(ok)).some((x) => x.id === 'inventory'));
+});
