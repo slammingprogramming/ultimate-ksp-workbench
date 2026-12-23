@@ -205,3 +205,15 @@ test('balancePlane slides the main wings back until the plane is stable again (s
   assert.ok(after.stability.stable && after.stability.margin > 0.2);
   assert.ok(after.takeoff && after.takeoff.distance < 400, 'it still takes off');
 });
+
+test('delta-v follows the pressure: vacuum above sea level above, and the Isp curve is read at the ambient pressure', () => {
+  const B = require('../js/builder.js'), C = require('../js/builder-check.js');
+  const doc = B.newDoc({ type: 'VAB', name: 't' });
+  const r = B.addRoot(doc, 'mk1pod_v2'); const t = B.addStack(doc, r, 'fuelTank'); B.addStack(doc, t, 'liquidEngine');
+  C.autoStage(doc);
+  const lo = C.analyze(doc, { alt: 0 }), hi = C.analyze(doc, { alt: 20000 }), sp = C.analyze(doc, { alt: 100000 });
+  assert.ok(lo.dvHere > 0 && lo.dv > lo.dvAsl);
+  assert.ok(Math.abs(lo.dvHere - lo.dvAsl) < 1, 'at sea level "here" is the sea-level figure');
+  assert.ok(hi.dvHere > lo.dvHere && hi.dvHere < lo.dv, 'in thin air it lies between');
+  assert.ok(Math.abs(sp.dvHere - lo.dv) < 1, 'above the atmosphere it is the vacuum figure');
+});

@@ -198,9 +198,12 @@
     const body = opts.body || KERBIN, g = opts.gravity || (body.gm / (body.radius * body.radius));
     out.gravity = g;
     let st = null;
-    try { st = Craft.stages(craft, { gravity: g }); } catch (e) { out.warnings.push('Delta-v could not be worked out: ' + e.message); }
+    // the game's delta-v readout shows the figure for where you are: the engines' Isp curves read at the ambient pressure (kPa -> atm)
+    const atm = Math.max(0, Aero.env(body, opts.alt || 0).p) / 101.325;
+    out.here = { body: body.id || body.name, alt: opts.alt || 0, pressure: atm, gravity: g };
+    try { st = Craft.stages(craft, { gravity: g, pressure: atm }); } catch (e) { out.warnings.push('Delta-v could not be worked out: ' + e.message); }
     out.stages = st ? st.stages : [];
-    out.dv = st ? st.dv : 0; out.dvAsl = st ? st.dvAsl : 0;
+    out.dv = st ? st.dv : 0; out.dvAsl = st ? st.dvAsl : 0; out.dvHere = st ? st.dvHere : 0;
     const first = out.stages.find((s) => s.dv > 0 || s.thrust > 0);
     out.twr = first ? first.twr : 0;                        // at sea level of the body the gravity belongs to
     out.thrust = first ? first.thrustAsl : 0;

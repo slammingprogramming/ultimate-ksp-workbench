@@ -91,7 +91,7 @@
       transfer: { from: 'Kerbin', to: 'Duna', park: '100 km', capture: '100 km', years: 4, enc: { body: 'Kerbin', target: 'Mun', alt: '100 km', capture: '30 km', days: 2 } },
       missionfile: { sel: '', check: {}, build: null },
       maneuver: { assist: { body: 'Eve', vinf: 3000, alt: 100, angle: 150, turn: 60 }, air: { body: 'Kerbin', ap: 3000, pe: 55, beta: 600, target: 250 }, burn: { craft: null, dv: 800, g: 9.80665, fuel: 100 }, map: { park: 100 } },
-      builder: { text: '', type: 'VAB', view: 'side', sel: -1, auto: true, speed: 100, alt: 0, target: 3400, over: { com: true, col: true, cot: true }, pal: { cat: 'Pods', q: '', sel: null }, place: { mode: 'stack', node: '', cnode: '', roll: 0, count: 1, angle: 0, height: 0, spin: 0, face: '', mirror: false } },
+      builder: { text: '', type: 'VAB', view: 'side', sel: -1, auto: true, speed: 100, alt: 0, body: 'Kerbin', target: 3400, over: { com: true, col: true, cot: true }, pal: { cat: 'Pods', q: '', sel: null }, place: { mode: 'stack', node: '', cnode: '', roll: 0, count: 1, angle: 0, height: 0, spin: 0, face: '', mirror: false } },
       heat: { part: 'ISRU', mode: 0, engineer: -1, radiator: 'radPanelLg', count: 0 },
       rendezvous: { chaser: '', target: '', safe: '', approachFrom: '2 km', maxSpeed: 5, portSpeed: 0.3, dock: { a: 'dockingPort2', b: 'dockingPort2', mA: 10, mB: 10, craftA: null, craftB: null, lateral: 0.1, angle: 2, roll: 0, speed: 0.2, closing: 0.1, tweak: 100, lever: 1, spread: 2 } },
       network: { horizon: 426 * 21600, stations: {}, custom: [] },

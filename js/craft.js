@@ -160,6 +160,21 @@
     return { cost: cost, dryCost: dry, fuelCost: fuel, mass: mass, dryMass: dryM, parts: craft.parts.length, lines: Object.values(lines).sort((a, b) => b.cost - a.cost) };
   }
 
+  /** Specific impulse (s) of an engine mode at an ambient pressure (atmospheres): the part's own curve when the flight data has it (keys are [atm, Isp], read linearly),
+   *  else a straight line from the vacuum value at 0 to the sea-level value at 1 atm. Beyond the last key the curve's last value holds. */
+  function ispAt(partId, mode, pressure) {
+    const fd = FDATA() && FDATA().parts && FDATA().parts[partId], list = fd && fd.eng;
+    const m = list && (list.find((x) => x.id === mode.id) || list[0]);
+    const k = m && m.isp && m.isp.length > 1 ? m.isp : null;
+    if (k) {
+      if (pressure <= k[0][0]) return k[0][1];
+      for (let j = 1; j < k.length; j++) if (pressure <= k[j][0]) { const t = (pressure - k[j - 1][0]) / (k[j][0] - k[j - 1][0]); return k[j - 1][1] + t * (k[j][1] - k[j - 1][1]); }
+      return k[k.length - 1][1];
+    }
+    const v = mode.isp[0], a = mode.isp[1] || mode.isp[0];
+    return v + (a - v) * Math.min(1, Math.max(0, pressure));
+  }
+
   /** Rocket equation per stage. `body` supplies the surface gravity for the thrust-to-weight ratio. */
   function stages(craft, opts) {
     opts = opts || {};
@@ -222,10 +237,11 @@
       if (!engines.length) { out.push({ stage: s, dv: 0, dvAsl: 0, time: 0, m0: m0, m1: m0, thrust: 0, twr: 0, engines: 0, dropped: dropped }); continue; }
 
       // burn in phases: every phase ends when a tank that an engine uses runs out (or an engine has nothing left to burn)
-      let dv = 0, dvAsl = 0, time = 0, m = m0, thrustVac = 0, thrustAsl = 0, guard = 0;
+      let dv = 0, dvAsl = 0, dvHere = 0, time = 0, m = m0, thrustVac = 0, thrustAsl = 0, thrustHere = 0, guard = 0;
+      const here = opts.pressure === undefined || opts.pressure === null ? null : Math.max(0, opts.pressure);
       const lit = new Set(engines);
       thrustVac = 0;
-      for (const i of lit) { const e = eng(i); thrustVac += e.thrust * (P[i].thrust / 100); thrustAsl += e.thrust * (P[i].thrust / 100) * ((e.isp[1] || e.isp[0]) / e.isp[0]); }
+      for (const i of lit) { const e = eng(i), t0 = e.thrust * (P[i].thrust / 100); thrustVac += t0; thrustAsl += t0 * ispAt(P[i].db.id, e, 1) / ispAt(P[i].db.id, e, 0); if (here !== null) thrustHere += t0 * ispAt(P[i].db.id, e, here) / ispAt(P[i].db.id, e, 0); }
       while (guard++ < 40) {
         const flows = [];                                       // per running engine: tank usage rates (t/s) and thrust
         let ft = 0, mdotV = 0, mdotA = 0, running = 0;
@@ -268,8 +284,11 @@
         const mEnd = m - mdotV * dt;
         const ve = ft / mdotV;                                  // effective exhaust speed, m/s (kN / (t/s))
         dv += ve * Math.log(m / mEnd);
-        const fa = flows.reduce((a, f) => a + f.thrA, 0), ma = flows.reduce((a, f) => a + f.thrA / (f.thr / f.mdot) / ((eng(f.i).isp[1] || eng(f.i).isp[0]) / eng(f.i).isp[0]), 0);
-        dvAsl += (ma > 0 ? fa / ma : ve) * Math.log(m / mEnd);
+        // the same burn at another pressure: the flow is fixed, the thrust follows the Isp curve
+        const veAt = (pr) => flows.reduce((a, f) => a + f.thr * ispAt(P[f.i].db.id, eng(f.i), pr) / ispAt(P[f.i].db.id, eng(f.i), 0), 0) / mdotV;
+        const lnm = Math.log(m / mEnd);
+        dvAsl += veAt(1) * lnm;
+        if (here !== null) dvHere += veAt(here) * lnm;
         time += dt;
         for (const [key, r] of use) { const [t, res] = key.split('|'); amount[+t][res] = Math.max(0, amount[+t][res] - r * dt); }
         m = mEnd;
@@ -278,10 +297,12 @@
           if (dead) lit.delete(f.i);
         }
       }
-      out.push({ stage: s, dv: dv, dvAsl: dvAsl, time: time, m0: m0, m1: m, thrust: thrustVac, thrustAsl: thrustAsl, twr: thrustAsl / (m0 * g), twrVac: thrustVac / (m0 * g), engines: engines.length, dropped: dropped });
+      out.push({ stage: s, dv: dv, dvAsl: dvAsl, time: time, m0: m0, m1: m, thrust: thrustVac, thrustAsl: thrustAsl, twr: thrustAsl / (m0 * g), twrVac: thrustVac / (m0 * g), engines: engines.length, dropped: dropped, dvHere: here === null ? undefined : dvHere, thrustHere: here === null ? undefined : thrustHere, twrHere: here === null ? undefined : thrustHere / (m0 * g),
+        ispVac: dv > 0 && m < m0 ? dv / Math.log(m0 / m) / G0 : 0, ispHere: here === null || !(dvHere > 0) || !(m < m0) ? undefined : dvHere / Math.log(m0 / m) / G0 });
     }
     const dv = out.reduce((a, s) => a + s.dv, 0), dvAsl = out.reduce((a, s) => a + s.dvAsl, 0);
-    return { stages: out, dv: dv, dvAsl: dvAsl, alive: alive.slice(), amount: amount };
+    const dvHere = opts.pressure === undefined || opts.pressure === null ? undefined : out.reduce((a, s) => a + (s.dvHere || 0), 0);
+    return { stages: out, dv: dv, dvAsl: dvAsl, dvHere: dvHere, alive: alive.slice(), amount: amount };
   }
 
   /** What is left to recover after the whole staging sequence: the parts that never separated, with the propellant left in them,

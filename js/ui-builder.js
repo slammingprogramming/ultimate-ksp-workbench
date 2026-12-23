@@ -64,11 +64,16 @@
       if (ev.key === 'z' || ev.key === 'Z') { ev.preventDefault(); ev.shiftKey ? redo() : undo(); }
       else if (ev.key === 'y' || ev.key === 'Y') { ev.preventDefault(); redo(); }
     });
+    // the world the delta-v, thrust-to-weight and air figures are read for (stock and imported bodies)
+    function bodyOf(id) {
+      const list = (window.KSPData && window.KSPData.bodies) || [];
+      return list.find((b) => b.id === id && !b.star) || list.find((b) => b.id === 'Kerbin');
+    }
     function refresh() {
       if (timer) clearTimeout(timer);
       timer = setTimeout(() => {
         try {
-          an = doc.parts.length ? C.analyze(doc, { speed: S().speed, alt: S().alt }) : null;
+          an = doc.parts.length ? C.analyze(doc, { speed: S().speed, alt: S().alt, body: bodyOf(S().body) }) : null;
           issues = an ? C.check(doc, an) : [];
           stageText = doc.parts.length ? describe() : [];
         } catch (e) { an = null; issues = []; status = 'Analysis failed: ' + e.message; }
@@ -364,7 +369,8 @@
       const a = an.aero || {};
       const rows = [
         ['Mass', f2(an.mass) + ' t (dry ' + f2(an.dryMass) + ')'], ['Price', f0(an.cost) + ' funds'], ['Parts', String(an.parts) + (an.crew ? ' · crew ' + an.crew : '')],
-        [doc.type === 'SPH' ? 'Delta-v (engines as rockets)' : 'Delta-v', f0(an.dv) + ' m/s (at sea level ' + f0(an.dvAsl) + ')'], ['Thrust-to-weight', f2(an.twr) + ' · ' + f0(an.thrust) + ' kN at sea level'],
+        [doc.type === 'SPH' ? 'Delta-v in a vacuum (engines as rockets)' : 'Delta-v in a vacuum', f0(an.dv) + ' m/s'], ['Delta-v at sea level', f0(an.dvAsl) + ' m/s'],
+        [an.here ? 'Delta-v here (' + an.here.body + ', ' + (an.here.alt >= 1000 ? f1(an.here.alt / 1000) + ' km' : f0(an.here.alt) + ' m') + ', ' + f2(an.here.pressure) + ' atm)' : 'Delta-v here', f0(an.dvHere) + ' m/s'], ['Thrust-to-weight', f2(an.twr) + ' · ' + f0(an.thrust) + ' kN at sea level'],
         ['Centre of mass', f2(an.cmAlong) + ' m from the tail of ' + f1(an.length) + ' m'],
       ];
       if (a.pitchMargin !== null && a.pitchMargin !== undefined) rows.push(['Stability (pitch)', (a.pitchStable ? 'stable, ' : 'UNSTABLE, ') + f2(Math.abs(a.pitchMargin)) + ' m ' + (a.pitchMargin >= 0 ? 'behind' : 'ahead of') + ' the centre of mass']);
@@ -381,18 +387,21 @@
         if (pl.wheels) rows.push(['Wheels', pl.wheels + (pl.gearOk ? ', centre of mass between them' : ', centre of mass outside them')]);
       }
       const speed = num(S().speed, (v) => { S().speed = v || 100; App.saveState(); refresh(); }, { size: 5, label: 'Speed for the air figures' });
+      const worldSel = h('select', { 'aria-label': 'World for the delta-v and air figures' }, ((window.KSPData && window.KSPData.bodies) || []).filter((b) => !b.star).map((b) => h('option', { value: b.id, text: b.name || b.id })));
+      worldSel.value = S().body || 'Kerbin';
+      worldSel.addEventListener('change', () => { S().body = worldSel.value; App.saveState(); refresh(); });
       const alt = num(S().alt, (v) => { S().alt = v || 0; App.saveState(); refresh(); }, { size: 6, label: 'Altitude for the air figures' });
       const issueEls = issues.map((it) => h('li', { class: 'bld-issue ' + it.severity }, h('span', { text: (it.severity === 'error' ? 'Problem: ' : it.severity === 'warn' ? 'Check: ' : 'Note: ') + it.text }),
         it.fix ? btn(it.fix.label, () => { const r = it.fix.apply(doc); if (r && r.text) status = r.text; changed(); }) : null));
       return h('div', {},
         h('div', { class: 'card' }, h('h3', { text: 'Analysis' }), h('table', { class: 'bld-tab' }, h('tbody', {}, rows.map((r) => h('tr', {}, h('th', { text: r[0] }), h('td', { text: r[1] }))))),
-          h('div', { class: 'row' }, field('Air speed m/s', speed), field('Altitude m', alt)),
-          h('p', { class: 'hint', text: 'Air figures at the speed and altitude above, at zero angle of attack. Fuel is as set on the tanks.' })),
+          h('div', { class: 'row' }, field('World', worldSel), field('Air speed m/s', speed), field('Altitude m', alt)),
+          h('p', { class: 'hint', text: 'The world, altitude and speed set the pressure and gravity: the delta-v "here" reads the Isp curve of each engine at that pressure, as the readout in the game does, and the thrust-to-weight uses the gravity of the chosen world. Air figures are at zero angle of attack. Fuel is as set on the tanks.' })),
         h('div', { class: 'card' }, h('h3', { text: issues.filter((x) => x.severity !== 'info').length ? 'What to look at' : 'No problems found' }), issueEls.length ? h('ul', { class: 'bld-issues' }, issueEls) : h('p', { class: 'hint', text: 'Nothing the checks can see. They cover staging, command, thrust balance, stability, one-sided drag and fuel reach; not everything that can go wrong in flight.' })),
         optimiseCard(),
         h('div', { class: 'card' }, h('h3', { text: 'Stages' }), stageText.length ? h('ol', { class: 'bld-stages', reversed: true }, stageText.map((s) => h('li', { value: s.stage, text: 'Stage ' + s.stage + ': ' + s.text }))) : h('p', { class: 'hint', text: 'Nothing is staged yet.' }),
-          an.stages && an.stages.length ? h('div', { class: 'scroll' }, h('table', {}, h('thead', {}, h('tr', {}, ['Stage', 'Delta-v', 'Burn', 'Thrust/weight', 'Mass'].map((t, k) => h('th', { class: k ? 'num' : '', text: t })))),
-            h('tbody', {}, an.stages.filter((s) => s.dv > 0).map((s) => h('tr', {}, h('td', { text: String(s.stage) }), h('td', { class: 'num', text: f0(s.dv) + ' m/s' }), h('td', { class: 'num', text: s.time ? f0(s.time) + ' s' : '–' }), h('td', { class: 'num', text: f2(s.twr) }), h('td', { class: 'num', text: f2(s.m0) + ' → ' + f2(s.m1) + ' t' })))))) : null));
+          an.stages && an.stages.length ? h('div', { class: 'scroll' }, h('table', {}, h('thead', {}, h('tr', {}, ['Stage', 'Vacuum', 'Sea level', 'Here', 'Isp here', 'Burn', 'Thrust/weight (here)', 'Mass'].map((t, k) => h('th', { class: k ? 'num' : '', text: t })))),
+            h('tbody', {}, an.stages.filter((s) => s.dv > 0).map((s) => h('tr', {}, h('td', { text: String(s.stage) }), h('td', { class: 'num', text: f0(s.dv) + ' m/s' }), h('td', { class: 'num', text: f0(s.dvAsl) + ' m/s' }), h('td', { class: 'num', text: f0(s.dvHere || 0) + ' m/s' }), h('td', { class: 'num', text: s.ispHere ? f0(s.ispHere) + ' s' : '–' }), h('td', { class: 'num', text: s.time ? f0(s.time) + ' s' : '–' }), h('td', { class: 'num', text: f2(s.twrHere !== undefined ? s.twrHere : s.twr) }), h('td', { class: 'num', text: f2(s.m0) + ' → ' + f2(s.m1) + ' t' })))))) : null));
     }
 
     // ---- optimisers ----------------------------------------------------------------------------------------------------------------------------------------------------------
