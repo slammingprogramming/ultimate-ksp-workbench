@@ -60,3 +60,11 @@ Attach positions on a plane are chosen with the Right / Below / Left / Above but
 - **Not checked**: the file has not been loaded in KSP itself. If the game complains about a craft this tool wrote, that is a bug in the tool: please report it with the craft and the line the game's log names.
 
 Known limits: `modCost`, `modMass` and the variant extras are written as zero (the game recalculates them on load), part tweakables other than tank contents, the thrust limiter and the stage are not editable, there are no action groups, and cargo and inventory contents are not edited here.
+
+## Best fuel split
+
+*Best fuel split (lightest)* and *(cheapest)* in the Optimise card choose how much fuel each stage carries so the rocket just gives your target delta-v with the least lift-off mass (or the lowest price), keeping at least 1.2 thrust-to-weight at lift-off. Tanks dropped together are one group; the search moves each group's share in 5% steps and is compared with *Trim fuel to the target* (every tank at the same share). If an even share is already best it says so and leaves that. It uses the same stage model as the delta-v readout (Kerbin gravity); drag and gravity losses are on you, so ask for about 3,400 m/s to reach low Kerbin orbit.
+
+## Loader check
+
+Loading a craft in KSP itself cannot be done from the page, so *Download .craft* runs a stand-in first (`validateFile`): the file text is held to what a load needs. A header with a type of VAB or SPH; every part id unique and a part the game has; every link, symmetry partner and attachment node pointing at a part that is in the file; every part reachable from the root; finite positions and unit quaternions; resource names the game knows, amounts inside their maxima; balanced braces and no NUL bytes from a cut-off write. All 43 craft that ship with the game pass, so the rules are not stricter than the real ones for real files. This is the best this tool can promise: a green check here is not the game loading the file, and the one test that matters (open it in the VAB) is still yours to do.

@@ -217,3 +217,56 @@ test('delta-v follows the pressure: vacuum above sea level above, and the Isp cu
   assert.ok(hi.dvHere > lo.dvHere && hi.dvHere < lo.dv, 'in thin air it lies between');
   assert.ok(Math.abs(sp.dvHere - lo.dv) < 1, 'above the atmosphere it is the vacuum figure');
 });
+
+test('optimizeFuel splits the fuel between the stages: no heavier than an even trim, the target still met, an impossible target refused', () => {
+  const doc = B.newDoc({ type: 'VAB' });
+  const pod = B.addRoot(doc, 'mk1pod_v2');
+  const t1 = B.addStack(doc, pod, 'fuelTank');
+  const e1 = B.addStack(doc, t1, 'liquidEngine');
+  const d = B.addStack(doc, e1, 'Decoupler_1');
+  const t2 = B.addStack(doc, d, 'fuelTank_long');
+  const t3 = B.addStack(doc, t2, 'fuelTank_long');
+  B.addStack(doc, t3, 'liquidEngine');
+  C.autoStage(doc);
+  C.fillTanks(doc);
+  C.trimFuel(doc, 2800);
+  const even = C.analyze(doc).mass;
+  C.fillTanks(doc);
+  const r = C.optimizeFuel(doc, 2800);
+  assert.ok(r.done, r.text);
+  assert.ok(C.dvQuick(doc) >= 2800 - 1, 'target met: ' + C.dvQuick(doc));
+  assert.ok(C.analyze(doc).mass <= even + 1e-6, 'not heavier than an even trim');
+  assert.equal(r.groups, 2);
+  C.fillTanks(doc);
+  const no = C.optimizeFuel(doc, 20000);
+  assert.equal(no.done, false);
+  assert.match(no.text, /short of/);
+});
+
+test('validateFile: what the Builder writes passes the loader rules; broken files are caught', () => {
+  const doc = B.newDoc({ type: 'VAB' });
+  const pod = B.addRoot(doc, 'mk1pod_v2');
+  const t1 = B.addStack(doc, pod, 'fuelTank');
+  B.addStack(doc, t1, 'liquidEngine');
+  C.autoStage(doc);
+  const text = B.serialize(doc);
+  assert.deepEqual(C.validateFile(text).filter((x) => x.severity === 'error'), []);
+  const errs = (t) => C.validateFile(t).filter((x) => x.severity === 'error').map((x) => x.text).join(' | ');
+  assert.match(errs(text.replace(/^type = VAB/m, 'type = Plane')), /not VAB or SPH/);
+  assert.match(errs(text.replace(/part = fuelTank_/g, 'part = notAPart_').replace(/link = fuelTank_/g, 'link = notAPart_').replace(/attN = (\w+),fuelTank_/g, 'attN = $1,notAPart_')), /no part of that name/);
+  assert.match(errs(text.replace(/\t(link|attN) = [^\n]*\n/g, '')), /cannot be reached|not attached/);
+  assert.match(errs(text.replace(/link = fuelTank_\d+/, 'link = fuelTank_1')), /not in the file/);
+  assert.match(errs(text + '}'), /braces/);
+  assert.match(errs(text.replace(/amount = ([\d.]+)/, 'amount = 99999')), /above its maximum/);
+  assert.match(errs(text.replace(/rot = 0,0,0,1/, 'rot = 0,0,0,5')), /unit quaternion/);
+  assert.match(errs(text.replace('{', '\u0000{')), /NUL/);
+});
+
+test('validateFile accepts every stock craft in the game install', { skip: !haveGame }, () => {
+  const bad = [];
+  for (const sub of ['VAB', 'SPH']) for (const f of fs.readdirSync(KSP + '/Ships/' + sub)) if (/\.craft$/.test(f)) {
+    const e = C.validateFile(fs.readFileSync(KSP + '/Ships/' + sub + '/' + f, 'utf8')).filter((x) => x.severity === 'error');
+    if (e.length) bad.push(f + ': ' + e[0].text);
+  }
+  assert.deepEqual(bad, []);
+});

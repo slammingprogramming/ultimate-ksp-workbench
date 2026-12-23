@@ -14,7 +14,7 @@
   'use strict';
 
   // flight-data.js (loaded after this file in the page) knows what each item weighs when it is carried in an inventory
-  const FDATA = () => { try { return typeof module === 'object' && module.exports ? require('./flight-data.js') : root.KSPFlightData; } catch (e) { return null; } };
+  const FDATA = () => { try { return typeof module === 'object' && module.exports ? require('./flight-data.js') : (typeof self !== 'undefined' ? self : globalThis).KSPFlightData; } catch (e) { return null; } };
 
   const G0 = 9.80665;
   const byId = {};

@@ -12,6 +12,7 @@
   else root.KSPBuilderCheck = factory(root.KSPBuilder, root.KSPCraft, root.KSPAero, root.KSPCareerData);
 })(typeof self !== 'undefined' ? self : this, function (B, Craft, Aero, CD) {
   'use strict';
+  const GLOBAL = typeof self !== 'undefined' ? self : globalThis;   // the page's globals (the UMD `root` above is not visible in here)
 
   const f0 = (x) => Math.round(x).toLocaleString('en-US');
   const f2 = (x) => x.toFixed(2);
@@ -274,7 +275,7 @@
     if (along.length) { res.gearFront = Math.max.apply(null, along); res.gearBack = Math.min.apply(null, along); res.gearOk = res.gearFront > -0.4 && res.gearBack < 0.4; }
     return res;
   }
-  const FD = () => { try { return typeof module === 'object' && module.exports ? require('./flight-data.js') : root.KSPFlightData; } catch (e) { return { parts: {} }; } };
+  const FD = () => { try { return typeof module === 'object' && module.exports ? require('./flight-data.js') : GLOBAL.KSPFlightData; } catch (e) { return { parts: {} }; } };
   const len3 = (v) => Math.sqrt(v[0] * v[0] + v[1] * v[1] + v[2] * v[2]);
   function finish(out, craft) { out.craft = craft; out.ok = true; return out; }
 
@@ -460,6 +461,103 @@
     return { done: true, fraction: hi, dv: dvQuick(doc, opts), text: 'Tanks filled to ' + (hi * 100).toFixed(1) + '% (' + Math.round(dvQuick(doc, opts)) + ' m/s, the target is ' + Math.round(target) + ').' };
   }
 
+  /** Split the fuel between the stages for the lightest (or cheapest) rocket that still gives `target` m/s with at least `minTwr` thrust-to-weight at lift-off. Tanks that are dropped together
+   *  (same separator, `sepI`) are one group and get one share of full; the search moves each share in steps of 5% (js/optimize.js). The same target with every tank trimmed to one share
+   *  (`trimFuel`) is the baseline it is compared against. opts: objective 'mass' (default) or 'cost', minTwr (1.2 when the craft has engines), gravity. Leaves the best split in the tanks. */
+  function optimizeFuel(doc, target, opts) {
+    opts = opts || {};
+    const Opt = typeof module === 'object' && module.exports ? require('./optimize.js') : GLOBAL.KSPOptimize;
+    const tanks = tanksOf(doc);
+    if (!tanks.length) return { done: false, text: 'No tanks to size.' };
+    const g = opts.gravity || (KERBIN.gm / (KERBIN.radius * KERBIN.radius)), minTwr = opts.minTwr === undefined ? 1.2 : opts.minTwr, byCost = opts.objective === 'cost';
+    const groups = new Map();
+    for (const p of tanks) { const k = p.sepI; if (!groups.has(k)) groups.set(k, []); groups.get(k).push(p); }
+    const keys = Array.from(groups.keys()).sort((a, b) => a - b);
+    const full = new Map(tanks.map((p) => [p, FUELS.map((r) => (p.res[r] ? p.res[r][1] : 0))]));
+    const apply = (x) => keys.forEach((k, i) => groups.get(k).forEach((p) => FUELS.forEach((r, j) => { if (p.res[r]) p.res[r][0] = full.get(p)[j] * x['g' + i]; })));
+    const figures = () => {
+      const craft = Craft.parseCraft(B.serialize(doc)), st = Craft.stages(craft, { gravity: g }), sum = Craft.summarize(craft);
+      const first = st.stages.filter((x) => x.engines > 0).sort((a, b) => b.stage - a.stage)[0];
+      return { dv: st.dv, mass: sum.mass, cost: sum.cost, twr: first ? first.twr : null };
+    };
+    apply(Object.fromEntries(keys.map((k, i) => ['g' + i, 1])));
+    const top = figures();
+    if (!(top.dv >= target)) return { done: false, dv: top.dv, text: 'Even with every tank full the stages give ' + Math.round(top.dv) + ' m/s, short of ' + Math.round(target) + ': it needs more fuel or a better engine.' };
+    const before = trimFuel(doc, target, opts), base = figures();
+    const dims = keys.map((k, i) => ({ name: 'g' + i, lo: 0.05, hi: 1, step: 0.05 }));
+    const res = Opt.search((x) => {
+      apply(x);
+      const f = figures();
+      if (f.dv < target) return 1e9 + (target - f.dv);
+      const tw = f.twr !== null && f.twr < minTwr ? 1e6 * (minTwr - f.twr) : 0;
+      return (byCost ? f.cost : f.mass) + tw;
+    }, dims, { budget: 600, maxEval: 4000 });
+    if (!res.best || !(res.best.score < 1e5)) { apply(Object.fromEntries(keys.map((k, i) => ['g' + i, before.fraction || 1]))); return { done: false, text: 'No split of the fuel reaches ' + Math.round(target) + ' m/s with ' + minTwr + ' thrust-to-weight; trimmed every tank evenly instead.' }; }
+    apply(res.best.x);
+    const now = figures();
+    const better = byCost ? now.cost < base.cost - 1 : now.mass < base.mass - 1e-4;
+    if (!better) { apply(Object.fromEntries(keys.map((k, i) => ['g' + i, before.fraction]))); return { done: true, same: true, groups: keys.length, text: 'An even share in every tank is already the best split for ' + Math.round(target) + ' m/s.' }; }
+    return { done: true, groups: keys.length, shares: keys.map((k, i) => res.best.x['g' + i]), dv: now.dv, mass: now.mass, cost: now.cost, twr: now.twr, evenMass: base.mass, evenCost: base.cost,
+      text: 'Fuel split over ' + keys.length + ' stages (' + keys.map((k, i) => Math.round(res.best.x['g' + i] * 100) + '%').join(', ') + ' of full, top first): ' + now.mass.toFixed(2) + ' t instead of ' + base.mass.toFixed(2) + ' t, ' +
+      Math.round(now.cost) + ' funds instead of ' + Math.round(base.cost) + ', ' + Math.round(now.dv) + ' m/s' + (now.twr !== null ? ', thrust-to-weight ' + now.twr.toFixed(2) + ' at lift-off' : '') + '.' };
+  }
+
+  /** The rules the game's craft loader holds a file to, applied to craft file TEXT (the whole file as it would be written, not the in-memory document). The loader itself cannot be run here, so
+   *  this is a stand-in built from what a load needs: a header with a known type, a first part that is the root, every part id unique and known to the part list, every link / symmetry / node
+   *  reference pointing at a part that exists (and the mirror references agreeing), a single tree with every part reached from the root, resources the game knows with amounts inside their
+   *  maxima, finite numbers and unit quaternions, and balanced braces. Returns [{ severity: 'error'|'warn', text }]; no errors is the best this tool can promise short of loading it in KSP. */
+  function validateFile(text) {
+    const out = [], err = (t) => out.push({ severity: 'error', text: t }), warn = (t) => out.push({ severity: 'warn', text: t });
+    if (/\u0000/.test(text)) { err('The file contains NUL characters (a write was cut short).'); return out; }
+    let depth = 0;
+    for (const ch of text.split('\n')) { const t = ch.trim(); if (t === '{') depth++; else if (t === '}') depth--; if (depth < 0) break; }
+    if (depth !== 0) { err('The braces do not balance (' + (depth > 0 ? depth + ' not closed' : 'a closing brace too many') + ').'); return out; }
+    const Pr = typeof module === 'object' && module.exports ? require('./parsers.js') : GLOBAL.KSPParsers;
+    const tree = Pr.parseConfig(text), top = new Map(tree.vals.map((v) => [v[0], v[1]]));
+    const kids = tree.children.filter((c) => c.name === 'PART');
+    for (const k of ['ship', 'version', 'type']) if (!top.has(k)) err('The header has no "' + k + '" line.');
+    if (top.has('type') && !/^(VAB|SPH)$/.test(top.get('type'))) err('The type is "' + top.get('type') + '", not VAB or SPH.');
+    if (top.has('version') && !/^\d+(\.\d+){1,3}$/.test(String(top.get('version')).trim())) warn('The version "' + top.get('version') + '" does not look like a game version.');
+    if (!kids.length) { err('The file has no parts.'); return out; }
+    const val = (n, k) => { const v = n.vals.find((x) => x[0] === k); return v ? String(v[1]).trim() : undefined; };
+    const vals = (n, k) => n.vals.filter((x) => x[0] === k).map((x) => String(x[1]).trim());
+    const ids = new Map();
+    kids.forEach((n, i) => { const id = val(n, 'part'); if (!id) err('Part ' + (i + 1) + ' has no "part" line.'); else if (ids.has(id)) err('Part id ' + id + ' appears twice.'); else ids.set(id, i); });
+    const known = (id) => { const nm = id.replace(/_\d+$/, ''); return !!(B.keyOf(nm) || B.def(nm)); };
+    const nums = (str, n) => { const a = str.split(',').map(Number); return a.length === n && a.every(Number.isFinite) ? a : null; };
+    const linked = new Map();
+    kids.forEach((n, i) => {
+      const id = val(n, 'part') || ('#' + (i + 1));
+      if (val(n, 'part') && !known(id)) err(id + ': no part of that name exists in the part list, so the game would report a missing part.');
+      for (const k of ['pos', 'attPos0']) { const v = val(n, k); if (v === undefined) err(id + ': no ' + k + ' line.'); else if (!nums(v, 3)) err(id + ': ' + k + ' is not three finite numbers.'); }
+      for (const k of ['rot', 'attRot0']) { const v = val(n, k); if (v === undefined) err(id + ': no ' + k + ' line.'); else { const q = nums(v, 4); if (!q) err(id + ': ' + k + ' is not four finite numbers.'); else if (Math.abs(Math.hypot(q[0], q[1], q[2], q[3]) - 1) > 0.01) err(id + ': ' + k + ' is not a unit quaternion.'); } }
+      for (const l of vals(n, 'link')) { if (!ids.has(l)) err(id + ': links to ' + l + ', which is not in the file.'); else if (l === id) err(id + ': links to itself.'); else { if (linked.has(l)) warn(l + ' is linked from two parts (' + linked.get(l) + ' and ' + id + ').'); linked.set(l, id); } }
+      for (const l of vals(n, 'sym')) { if (!ids.has(l)) err(id + ': symmetry partner ' + l + ' is not in the file.'); else if (!vals(kids[ids.get(l)], 'sym').includes(id)) warn(id + ': ' + l + ' does not list it back as a symmetry partner.'); }
+      for (const a of vals(n, 'attN')) { const c = a.indexOf(','), m = c >= 0 ? a.slice(c + 1) : ''; if (m && !/^(None|Null)/.test(m) && !Array.from(ids.keys()).some((k) => m === k || m.startsWith(k + '_'))) err(id + ': attachment node ' + a.slice(0, c) + ' points at ' + m.split('_').slice(0, 2).join('_') + ', which is not in the file.'); }
+      for (const k of ['istg', 'dstg']) { const v = val(n, k); if (v !== undefined && !Number.isFinite(+v)) err(id + ': ' + k + ' is not a number.'); }
+      for (const r of n.children.filter((c) => c.name === 'RESOURCE')) {
+        const rn = val(r, 'name'), a = +val(r, 'amount'), m = +val(r, 'maxAmount');
+        if (!rn || !CD.resources[rn]) err(id + ': unknown resource "' + rn + '".');
+        else if (!(a >= 0) || !(m >= 0)) err(id + ': ' + rn + ' has a missing or negative amount.');
+        else if (a > m + 1e-6) err(id + ': ' + rn + ' amount ' + a + ' is above its maximum ' + m + '.');
+      }
+    });
+    const root0 = val(kids[0], 'part');
+    if (linked.has(root0)) warn('The first part (' + root0 + ') is linked from another part.');
+    // reachable from the root over every connection a part has (child links, stack and surface attachments), either way round
+    const adj = new Map(Array.from(ids.keys()).map((k) => [k, new Set()]));
+    const tie = (a, b) => { if (adj.has(a) && adj.has(b)) { adj.get(a).add(b); adj.get(b).add(a); } };
+    kids.forEach((n) => {
+      const id = val(n, 'part');
+      for (const l of vals(n, 'link')) tie(id, l);
+      for (const a of vals(n, 'attN').concat(vals(n, 'srfN'))) { const c = a.indexOf(','), m = c >= 0 ? a.slice(c + 1) : ''; for (const k of ids.keys()) if (m === k || m.startsWith(k + '_')) tie(id, k); }
+    });
+    const seen = new Set([root0]), todo = [root0];
+    while (todo.length) { const c = todo.pop(); for (const l of adj.get(c) || []) if (!seen.has(l)) { seen.add(l); todo.push(l); } }
+    for (const id of ids.keys()) if (!seen.has(id)) err(id + ' cannot be reached from the root part (it is not attached to anything that is).');
+    return out;
+  }
+
   /** Slide the main wings along the fuselage until the plane is stable in pitch in flight with a margin of about 4% of its length (neutral point behind the centre of mass). Tail surfaces stay
    *  where they are. A wing further back moves the lift back with it; the weight of the wing moves the centre of mass back too, so it iterates. Returns what it did. */
   function balancePlane(doc, opts) {
@@ -490,5 +588,5 @@
     return { done: moved !== 0, moved: moved, margin: st && st.stability ? st.stability.margin : null, text: 'Wings moved ' + Math.abs(moved).toFixed(2) + ' m; the margin is now ' + (st && st.stability && st.stability.margin !== null ? st.stability.margin.toFixed(2) + ' m' : 'unknown') + '.' };
   }
 
-  return { fillTanks: fillTanks, trimFuel: trimFuel, balancePlane: balancePlane, dvQuick: dvQuick, autoStage: autoStage, describeStages: describeStages, analyze: analyze, check: check, addFins: addFins, balanceThrust: balanceThrust, LIMITS: LIMITS, isEngine: isEngine, isDecoupler: isDecoupler, isChute: isChute };
+  return { fillTanks: fillTanks, trimFuel: trimFuel, optimizeFuel: optimizeFuel, validateFile: validateFile, balancePlane: balancePlane, dvQuick: dvQuick, autoStage: autoStage, describeStages: describeStages, analyze: analyze, check: check, addFins: addFins, balanceThrust: balanceThrust, LIMITS: LIMITS, isEngine: isEngine, isDecoupler: isDecoupler, isChute: isChute };
 });

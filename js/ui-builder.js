@@ -412,7 +412,7 @@
       if (doc.type === 'VAB') {
         rows.push(h('p', { class: 'hint', text: 'Carry only the fuel a delta-v needs (every tank filled to the same share, so the mixture stays right): less mass, less money, more thrust-to-weight. About 3,400 m/s reaches a low Kerbin orbit; the Maneuvers tab has the delta-v of every other trip.' }));
         rows.push(h('div', { class: 'row' }, field('Target delta-v (m/s)', num(s.target, (v) => { s.target = v === null ? 3400 : Math.max(0, v); App.saveState(); }, { size: 6, label: 'Target delta-v' })),
-          btn('Trim fuel to the target', () => run(() => C.trimFuel(doc, s.target || 3400))), btn('Fill every tank', () => run(() => C.fillTanks(doc)))));
+          btn('Trim fuel to the target', () => run(() => C.trimFuel(doc, s.target || 3400))), btn('Best fuel split (lightest)', () => run(() => C.optimizeFuel(doc, s.target || 3400))), btn('Best fuel split (cheapest)', () => run(() => C.optimizeFuel(doc, s.target || 3400, { objective: 'cost' }))), btn('Fill every tank', () => run(() => C.fillTanks(doc)))));
       } else {
         rows.push(h('p', { class: 'hint', text: 'A plane is steady in pitch when its centre of mass is a little ahead of the point where the lift acts. This slides the main wings along the fuselage (tail surfaces stay) until the margin is about 4% of the length.' }));
         rows.push(h('div', { class: 'row' }, btn('Balance the wings', () => run(() => C.balancePlane(doc))), btn('Fill every tank', () => run(() => C.fillTanks(doc)))));
@@ -449,6 +449,8 @@
           btn('Download .craft', () => {
             if (!doc.parts.length) { say('There is nothing to save yet.'); return; }
             const text = B.serialize(doc);
+            const bad = C.validateFile(text).filter((x) => x.severity === 'error');
+            if (bad.length && !confirm('The loader check found ' + bad.length + ' problem(s): ' + bad.slice(0, 3).map((x) => x.text).join(' ') + ' Save anyway?')) return;
             const url = URL.createObjectURL(new Blob([text], { type: 'text/plain' }));
             const a = h('a', { href: url, download: doc.name.replace(/[^\w .-]+/g, '_') + '.craft' });
             document.body.append(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(url), 2000);
