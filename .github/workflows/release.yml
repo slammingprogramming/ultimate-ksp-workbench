@@ -1,6 +1,7 @@
 name: Release
 
-# Push a tag like v1.0.0 to publish a downloadable zip.
+# Push a tag like v1.0.0 to publish a GitHub release with a downloadable zip. The tag must equal the version in package.json.
+# The release notes are the matching section of CHANGELOG.md (generated notes if there is none). Pages deploys from the same tag (pages.yml).
 on:
   push:
     tags: ['v*']
@@ -16,13 +17,24 @@ jobs:
       - uses: actions/setup-node@v7
         with:
           node-version: 20
+      - name: The tag must match package.json
+        run: |
+          v="v$(node -p "require('./package.json').version")"
+          if [ "$v" != "$GITHUB_REF_NAME" ]; then echo "Tag $GITHUB_REF_NAME does not match package.json ($v)"; exit 1; fi
       - run: npm test
+      - name: Release notes from the changelog
+        run: |
+          ver="${GITHUB_REF_NAME#v}"
+          awk -v ver="$ver" 'index($0, "## [" ver "]") == 1 { on = 1; next } on && /^## \[/ { exit } on { print }' CHANGELOG.md > notes.md
+          if [ -s notes.md ]; then echo "notes from CHANGELOG.md"; else echo "no changelog section for $ver"; rm -f notes.md; fi
       - name: Package
         run: |
-          mkdir -p pkg/ksp-commnet-calculator
-          cp -r index.html css js sw.js manifest.webmanifest icon.svg docs README.md CHANGELOG.md LICENSE SECURITY.md pkg/ksp-commnet-calculator/
-          (cd pkg && zip -r "../ksp-commnet-calculator-${GITHUB_REF_NAME}.zip" ksp-commnet-calculator)
+          mkdir -p pkg/ultimate-ksp-workbench
+          cp -r index.html css js sw.js manifest.webmanifest icon.svg docs README.md CHANGELOG.md LICENSE SECURITY.md pkg/ultimate-ksp-workbench/
+          (cd pkg && zip -r "../ultimate-ksp-workbench-${GITHUB_REF_NAME}.zip" ultimate-ksp-workbench)
       - name: Create release
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release create "$GITHUB_REF_NAME" "ksp-commnet-calculator-${GITHUB_REF_NAME}.zip" --generate-notes --title "$GITHUB_REF_NAME"
+        run: |
+          if [ -f notes.md ]; then notes="--notes-file notes.md"; else notes="--generate-notes"; fi
+          gh release create "$GITHUB_REF_NAME" "ultimate-ksp-workbench-${GITHUB_REF_NAME}.zip" $notes --title "Ultimate KSP Workbench $GITHUB_REF_NAME"

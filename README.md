@@ -1,14 +1,15 @@
-# KSP CommNet Workbench
+# Ultimate KSP Workbench
 
-[![CI](https://github.com/slammingprogramming/ksp-commnet-calculator/actions/workflows/ci.yml/badge.svg)](https://github.com/slammingprogramming/ksp-commnet-calculator/actions/workflows/ci.yml)
+[![CI](https://github.com/slammingprogramming/ultimate-ksp-workbench/actions/workflows/ci.yml/badge.svg)](https://github.com/slammingprogramming/ultimate-ksp-workbench/actions/workflows/ci.yml)
 [![Licence: AGPL-3.0-or-later](https://img.shields.io/badge/licence-AGPL--3.0--or--later-blue.svg)](LICENSE)
 
-**Use it online: <https://slammingprogramming.github.io/ksp-commnet-calculator/>**
+**Use it online: <https://slammingprogramming.github.io/ultimate-ksp-workbench/>**
 
-A web app for planning Kerbal Space Program's CommNet. It started as a replacement for a CommNet calculator
-spreadsheet and grew into a workbench: calculate signal strength, chain relays, find antennas, **track orbits in
-time, see exactly when and why a link is blocked, and design relays that fix the cause instead of the symptom**. It also
-plans missions and career saves: rockets from your `.craft` files, delta-v, costs, research and upgrades.
+A web app that tries to cover everything a Kerbal Space Program player wants to work out. It started as a replacement for a
+CommNet calculator spreadsheet and grew into a full workbench: **plan CommNet relays that fix the cause of a blackout, plan
+missions and careers from your own `.craft` files and saves, find landing sites on the game's own terrain, simulate rocket and
+aircraft flight, plan rover routes, size power and heat, rendezvous and dock, and build craft in a VAB/SPH view that exports
+files KSP can load.**
 
 Built for **KSP 1.12.5** (stock, Breaking Ground, Outer Planets Mod, plus several antenna mods). No install, no
 account, nothing leaves your browser.
@@ -34,6 +35,16 @@ account, nothing leaves your browser.
 | **Career** | Plan a career save: money, science and reputation over time, facility upgrades with their real prices, the research order to a goal, the science each experiment is worth. |
 | **Missions** | Import your `.craft` rockets, build a route (launch, transfer, landing, return) and see whether the rocket can do it, what it needs and what it does to your funds. |
 | **Landing** | Find landing sites by how much tilt you can land on and stay on, latitude, height, biome and distance; see each body's biomes, what a lander can measure there, and the Breaking Ground instruments and rocks. |
+| **Energy** | Size solar, RTG and fuel-cell power for an orbit, a landed spot or deep space, with eclipses and the parts your career has unlocked. |
+| **Aircraft** | Import a `.craft` and get trim, ceiling, take-off, range, hover, an ascent-to-orbit simulation, entry, landing, parachutes and a route planner. |
+| **Rover routes** | Plan the fastest, safest or shortest route over the terrain for a slope limit, on the coarse grid or the exact ground. |
+| **Resources** | Ore maps, surface rocks and the quads that hold them. |
+| **Rendezvous** | Phasing, intercept burns, docking ports and claws. |
+| **Heat** | Radiators, converters and engine heat for a vessel. |
+| **Mission files** | Read and walk through Making History missions; build one from a chain of steps. |
+| **Best settings** | Optimise wheels, take-off, servos, docking magnets and staging splits. |
+| **Maneuvers** | Gravity assists, aerobraking, burn timing, turning rates and a delta-v table. |
+| **Builder** | Build rockets and planes from the stock parts with live analysis, automatic fixes and `.craft` export. |
 | **Antennas & mods** | Toggle antenna packs, add your own, import a mod's part `.cfg` files or a Kopernicus planet pack. |
 
 Each tab has a guide with screenshots in the **[documentation](docs/README.md)**; start with
@@ -41,7 +52,7 @@ Each tab has a guide with screenshots in the **[documentation](docs/README.md)**
 
 ## Using it
 
-* **Online:** <https://slammingprogramming.github.io/ksp-commnet-calculator/> (nothing is uploaded; it all runs in your browser).
+* **Online:** <https://slammingprogramming.github.io/ultimate-ksp-workbench/> (nothing is uploaded; it all runs in your browser).
 * **Offline:** download the zip from [Releases](../../releases), unzip and open `index.html`.
 * **From source:** `npm start`, then open <http://localhost:8080> (Node 18+, no dependencies).
 
@@ -106,7 +117,7 @@ before opening a pull request. Changes are listed in [CHANGELOG.md](CHANGELOG.md
 
 ## Support the project
 
-KSP CommNet Workbench is free software and always will be; nothing is locked behind a donation. If it saved you time
+Ultimate KSP Workbench is free software and always will be; nothing is locked behind a donation. If it saved you time
 and you would like to say thanks, you can:
 
 * **Card / PayPal:** [ko-fi.com/scenprogramming](https://ko-fi.com/scenprogramming)

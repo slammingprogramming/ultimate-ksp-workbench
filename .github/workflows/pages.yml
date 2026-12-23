@@ -1,9 +1,12 @@
 name: Deploy to GitHub Pages
 
 # One-time setup: repo Settings -> Pages -> Source: "GitHub Actions".
+# The site is deployed only when a release is made: a push of a version tag (v1.8.0 ...), which is also what builds the GitHub release
+# (release.yml). Ordinary pushes to main run CI and CodeQL only. "Run workflow" redeploys by hand from the chosen ref.
+# The github-pages environment must allow tags matching v* (and main for manual runs): Settings -> Environments -> github-pages.
 on:
   push:
-    branches: [main]
+    tags: ['v*']
   workflow_dispatch:
 
 permissions:

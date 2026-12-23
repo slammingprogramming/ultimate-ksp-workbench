@@ -8,7 +8,7 @@ body:
       value: |
         **Do not describe the vulnerability here; this issue is public.** It only exists so that you and the
         maintainer can verify each other's identity before talking privately over SimpleX.
-        The full steps are in the [security policy](https://github.com/slammingprogramming/ksp-commnet-calculator/security/policy).
+        The full steps are in the [security policy](https://github.com/slammingprogramming/ultimate-ksp-workbench/security/policy).
   - type: input
     id: simplex
     attributes:

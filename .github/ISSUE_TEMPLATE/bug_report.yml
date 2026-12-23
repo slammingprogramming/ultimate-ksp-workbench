@@ -6,7 +6,7 @@ body:
     attributes:
       value: |
         Thanks for helping. Security problems do **not** belong here: see the
-        [security policy](https://github.com/slammingprogramming/ksp-commnet-calculator/security/policy). Please remove anything personal (save names, file paths) from what you paste.
+        [security policy](https://github.com/slammingprogramming/ultimate-ksp-workbench/security/policy). Please remove anything personal (save names, file paths) from what you paste.
   - type: textarea
     id: what
     attributes:

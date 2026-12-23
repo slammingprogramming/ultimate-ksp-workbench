@@ -1,6 +1,6 @@
 # Changelog
 
-All notable changes to KSP CommNet Workbench. Versions follow [Semantic Versioning](https://semver.org/).
+All notable changes to Ultimate KSP Workbench (called KSP CommNet Workbench up to 1.7.0). Versions follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 

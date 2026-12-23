@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 /*
- * KSP CommNet Workbench: powered flight in time. A two-dimensional point-mass simulation of a craft in the pitch plane about a body, with the game's own
+ * Ultimate KSP Workbench: powered flight in time. A two-dimensional point-mass simulation of a craft in the pitch plane about a body, with the game's own
  * aerodynamics, thrust, intake and fuel numbers from KSPAero (so the same assumptions and the same honest limits apply, see docs/flight.md).
  *
  *   simulate  a climb from a runway or the pad to orbit, with staging

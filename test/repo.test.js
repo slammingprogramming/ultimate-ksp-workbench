@@ -10,8 +10,8 @@ const path = require('node:path');
 const root = path.join(__dirname, '..');
 const read = (f) => fs.readFileSync(path.join(root, f), 'utf8');
 
-const REPO = 'https://github.com/slammingprogramming/ksp-commnet-calculator';
-const PAGES = 'https://slammingprogramming.github.io/ksp-commnet-calculator/';
+const REPO = 'https://github.com/slammingprogramming/ultimate-ksp-workbench';
+const PAGES = 'https://slammingprogramming.github.io/ultimate-ksp-workbench/';
 // The maintainer's published commit-signing key (a public key) and its fingerprint.
 const SIGNING_KEY = 'ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIIHSyg1EK6pjVGJaDawe37NFKpL9sasrvGU/NLz7I73M';
 

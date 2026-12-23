@@ -41,7 +41,7 @@ can be imported from its part `.cfg` files and other planet packs from their Kop
 First check the [Game settings](settings-and-mods.md): Tracking Station level, the four difficulty modifiers, whether
 extra ground stations and other launch sites are enabled, and which antenna packs are on. Then check that the vessel's
 antennas are the deployed ones (the *extended* checkbox) and whether the connection depends on a reflector. If it still
-differs, [open an issue](https://github.com/slammingprogramming/ksp-commnet-calculator/issues) with the scenario file
+differs, [open an issue](https://github.com/slammingprogramming/ultimate-ksp-workbench/issues) with the scenario file
 (**Export file** on the Scenario tab) and what the game shows. What the model covers, and what it does not, is in
 [How the model works](model.md).
 
@@ -71,6 +71,6 @@ Use **Export file** (or **Copy share link**) on the Scenario tab to keep a copy.
 
 ## Where do I report a bug, a wrong value or an idea?
 
-In the repository's [issues](https://github.com/slammingprogramming/ksp-commnet-calculator/issues): there are forms
+In the repository's [issues](https://github.com/slammingprogramming/ultimate-ksp-workbench/issues): there are forms
 for bugs, data corrections and feature requests. For anything private, and for every security problem, follow
 [SECURITY.md](../SECURITY.md); never put a vulnerability in a public issue.

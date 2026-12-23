@@ -135,7 +135,7 @@
     function planText(plan) {
       const w = App.world;
       const pc = (x) => (x * 100).toFixed(2) + '%';
-      const lines = ['KSP CommNet Workbench relay plan', Orb.formatUT(plan.t0) + ' to ' + Orb.formatUT(plan.t1), ''];
+      const lines = ['Ultimate KSP Workbench relay plan', Orb.formatUT(plan.t0) + ' to ' + Orb.formatUT(plan.t1), ''];
       lines.push('Uptime (worst tracked vessel): ' + pc(plan.baseline.sources.reduce((m, s) => Math.min(m, s.uptime), 1)) + ' -> ' + pc(plan.final.sources.reduce((m, s) => Math.min(m, s.uptime), 1)));
       lines.push('Why it fails today: ' + (plan.baselineCauses.causes.map((c) => (c.type === 'occlusion' ? 'blocked by ' + c.body : c.type) + ' ' + Math.round((c.time / plan.baselineCauses.total) * 100) + '%').join(', ') || 'no blackouts'));
       lines.push('');

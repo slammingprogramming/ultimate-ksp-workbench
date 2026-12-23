@@ -88,7 +88,7 @@
       try { data = JSON.parse(input); } catch (e) { return { error: 'Not valid JSON.' }; }
     }
     if (!data || typeof data !== 'object' || Array.isArray(data)) return { error: 'Not a scenario file.' };
-    if (data.format !== FORMAT) return { error: 'This is not a KSP CommNet Workbench scenario.' };
+    if (data.format !== FORMAT) return { error: 'This is not a Ultimate KSP Workbench scenario.' };
     if (!(Number(data.version) >= 1) || Number(data.version) > VERSION) return { error: 'This scenario was made by a newer version of the app.' };
     if (!Array.isArray(data.nodes)) return { error: 'The scenario has no list of vessels.' };
 

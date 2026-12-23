@@ -10,7 +10,7 @@
   const Pl = window.KSPPlanner;
   const World = window.KSPWorld;
   const STORE = 'kspcomm.v1';
-  const SOURCE_URL = 'https://github.com/slammingprogramming/ksp-commnet-calculator'; // the public repository (AGPL section 13: offer the source to network users)
+  const SOURCE_URL = 'https://github.com/slammingprogramming/ultimate-ksp-workbench'; // the public repository (AGPL section 13: offer the source to network users)
 
   /* ================= helpers ================= */
 

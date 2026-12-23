@@ -1,9 +1,9 @@
-# KSP CommNet Workbench documentation
+# Ultimate KSP Workbench documentation
 
-A web app for planning Kerbal Space Program's CommNet: calculate signal strength, chain relays, find antennas, track
-orbits in time, see when and why a link is blocked, and design relays that fix the cause. It also plans missions and
-career saves.
-**Use it online:** <https://slammingprogramming.github.io/ksp-commnet-calculator/>
+A web app for Kerbal Space Program that covers the whole game: CommNet signal and relay planning, orbit tracking, missions and
+careers, landing sites, aircraft and rocket flight simulation, rover routes, energy, heat and resources, docking and rendezvous,
+and a VAB/SPH builder that exports `.craft` files.
+**Use it online:** <https://slammingprogramming.github.io/ultimate-ksp-workbench/>
 
 ## Using the app
 

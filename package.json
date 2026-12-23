@@ -1,23 +1,27 @@
 {
-  "name": "ksp-commnet-workbench",
+  "name": "ultimate-ksp-workbench",
   "version": "1.7.0",
-  "description": "Kerbal Space Program CommNet workbench: signal strength, relay chains, orbit tracking, occlusion analysis and relay planning.",
+  "description": "Ultimate KSP Workbench: a static web app for Kerbal Space Program 1.12.5 that plans CommNet relays, missions, careers, landings, flights, rovers, energy and heat, and builds craft files.",
   "private": true,
   "author": "slammingprogramming",
-  "homepage": "https://github.com/slammingprogramming/ksp-commnet-calculator#readme",
+  "homepage": "https://github.com/slammingprogramming/ultimate-ksp-workbench#readme",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/slammingprogramming/ksp-commnet-calculator.git"
+    "url": "git+https://github.com/slammingprogramming/ultimate-ksp-workbench.git"
   },
   "bugs": {
-    "url": "https://github.com/slammingprogramming/ksp-commnet-calculator/issues"
+    "url": "https://github.com/slammingprogramming/ultimate-ksp-workbench/issues"
   },
   "keywords": [
     "kerbal-space-program",
     "ksp",
     "commnet",
     "orbital-mechanics",
-    "relay-planner"
+    "relay-planner",
+    "delta-v",
+    "craft-builder",
+    "flight-simulation",
+    "mission-planner"
   ],
   "scripts": {
     "test": "node scripts/test.js",

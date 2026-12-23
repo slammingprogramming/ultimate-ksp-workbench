@@ -50,7 +50,7 @@ to the GitHub account you verified, unless you prefer to stay anonymous.
 
 ## What is in scope
 
-KSP CommNet Workbench is a static web app. It has no server, no accounts and sends nothing anywhere: everything runs in
+Ultimate KSP Workbench is a static web app. It has no server, no accounts and sends nothing anywhere: everything runs in
 your browser and the only thing it stores is its own settings in `localStorage`. The realistic risks are therefore in
 how it handles files you give it, for example:
 

@@ -5,9 +5,9 @@ of the Mun that never sees Kerbin.
 
 ## Open it
 
-* **Online:** <https://slammingprogramming.github.io/ksp-commnet-calculator/>. Nothing is uploaded; it all runs in your
+* **Online:** <https://slammingprogramming.github.io/ultimate-ksp-workbench/>. Nothing is uploaded; it all runs in your
   browser.
-* **Offline:** download the zip from [Releases](https://github.com/slammingprogramming/ksp-commnet-calculator/releases),
+* **Offline:** download the zip from [Releases](https://github.com/slammingprogramming/ultimate-ksp-workbench/releases),
   unzip, and open `index.html`.
 * **From source:** `npm start`, then open <http://localhost:8080> (see [Development](development.md)).
 

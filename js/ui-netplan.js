@@ -203,7 +203,7 @@
     const antText = (n) => n.antennas.map((a) => a.count + '× ' + (App.lookup(a.id) ? App.lookup(a.id).name : a.id)).join(' + ');
 
     function planText(r) {
-      const lines = ['KSP CommNet Workbench network plan', 'Sites: ' + s.sites.map((x) => x.name + ' (' + Net.KINDS[x.kind].label.split(' (')[0].toLowerCase() + ', ' + x.body + ')').join('; '), ''];
+      const lines = ['Ultimate KSP Workbench network plan', 'Sites: ' + s.sites.map((x) => x.name + ' (' + Net.KINDS[x.kind].label.split(' (')[0].toLowerCase() + ', ' + x.body + ')').join('; '), ''];
       for (const g of r.res.stages) {
         lines.push('Stage ' + g.stage + (g.ok ? ': goal met' : ': goal NOT met (worst ' + pc(g.worst) + ')') + ', worst site ' + pc(g.worst) + ', ' + g.planned.length + ' new relay' + (g.planned.length === 1 ? '' : 's') + ', ' + money(g.funds) + ' funds' + (g.science ? ', ' + money(g.science) + ' science' : ''));
         g.per.forEach((p) => lines.push('  - ' + p.site.name + ': ' + pc(p.uptime) + ' (goal ' + pc(p.goal) + ')'));

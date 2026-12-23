@@ -1,7 +1,7 @@
 {
-  "name": "KSP CommNet Workbench",
-  "short_name": "CommNet",
-  "description": "Signal strength, relay chains, orbit tracking, occlusion analysis and relay planning for Kerbal Space Program's CommNet.",
+  "name": "Ultimate KSP Workbench",
+  "short_name": "KSP Workbench",
+  "description": "Plan CommNet relays, missions, careers, landings, flights and rovers, and build craft files for Kerbal Space Program.",
   "start_url": "./index.html",
   "scope": "./",
   "display": "standalone",
