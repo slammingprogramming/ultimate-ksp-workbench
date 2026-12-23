@@ -137,6 +137,10 @@
       const c = isChute ? (pick(/^deployed$/i) || cubes[0]) : gearDown ? (pick(/extend|deploy|^b$/i) || cubes[0]) : (pick(/^(default|clean|neutral|retracted|packed|a|0)$/i) || cubes[0]);
       e.cube = { area: [], cd: [], depth: [], center: c.c };
       for (let k = 0; k < 6; k++) { e.cube.area.push(c.f[k * 3]); e.cube.cd.push(c.f[k * 3 + 1]); e.cube.depth.push(c.f[k * 3 + 2]); }
+      if (isChute) {                                             // the three cubes the opening blends between: packed, semi-deployed, fully deployed
+        const mk = (cc) => { const o = { area: [], cd: [], depth: [], center: cc.c }; for (let k = 0; k < 6; k++) { o.area.push(cc.f[k * 3]); o.cd.push(cc.f[k * 3 + 1]); o.depth.push(cc.f[k * 3 + 2]); } return { cube: o, area: o.area.slice() }; };
+        e.chuteCubes = { packed: mk(pick(/^packed$/i) || cubes[0]), semi: mk(pick(/^semi/i) || c), full: mk(c) };
+      }
     }
     const FACE = [[1, 0, 0], [-1, 0, 0], [0, 1, 0], [0, -1, 0], [0, 0, 1], [0, 0, -1]];
     const facing = (e, dirLocal) => {                           // area of the part's faces that look along dirLocal
@@ -197,7 +201,11 @@
       for (const q of m.props) if (q[0] !== 'IntakeAir' && ((CD.resources[q[0]] || {}).density || 0) > 0) model.burn.add(q[0]);
     }
     model.intakes = [];
-    for (const e of parts) for (const it of e.fd.intake || []) model.intakes.push({ e: e, it: it, axis: unit(rot(e.q, [0, 1, 0])) });
+    for (const e of parts) for (const it of e.fd.intake || []) model.intakes.push({ e: e, it: it, axis: unit(rot(e.q, it.axis || [0, 1, 0])) });
+    // a jet that burns intake air and a craft with no intake at all (old files from before KSP 1.0 relied on built-in intakes): the engines flame out in the game as well
+    if (!model.intakes.length && (model.engines || []).some((en) => [en.modes && en.modes.air, en.modes && en.modes.own].some((md) => md && md.m && md.m.props && md.m.props.some((q) => q[0] === 'IntakeAir')))) {
+      model.warnings.push('The jet engines burn intake air and this craft has no air intake part, so they get no air and flame out (as they do in the game: the Basic Jet Engine has no intake of its own in KSP 1.12; craft files from before KSP 1.0 relied on one being built in). Add intakes.');
+    }
     return model;
   }
   const num = (v, d) => { const n = parseFloat(v); return isFinite(n) ? n : d; };
@@ -940,6 +948,59 @@
     return { speed: (lo + hi) / 2, weight: W, mass: mp.mass, chutes: chutes.length };
   }
 
+  /** A parachute descent flown the way the game opens the chutes (ModuleParachute.FixedUpdate, read from its code): straight down from a height and speed, every chute armed at the start.
+   *  A chute goes SEMI-DEPLOYED when the static pressure (atmospheres) is above its `minAirPressureToOpen` (or the height rule below is met) and the craft is moving; the semi animation lasts
+   *  1 / semiDeploymentSpeed seconds, and the drag moves from the packed to the semi-deployed drag cube as (progress ^ deploymentCurve); it goes FULLY DEPLOYED once the craft is under
+   *  `deployAltitude` above sea level or has ground within that distance below it, with 1 / deploymentSpeed seconds to the deployed cube. Drag from the chutes only (as chuteSpeed: the rest of
+   *  the craft is left out). opts: alt (m above sea level to start), speed (m/s down), ground (height of the ground above sea level, m), fuel, dt. Returns { events [{ t, alt, speed, what }],
+   *  touchdown speed, time, peakG, openG (the worst load while a chute opens), samples [{ t, alt, speed, g }] } or null with no parachute. model must be built with opts.chutes. */
+  function chuteDescent(model, body, opts) {
+    opts = opts || {};
+    const chutes = model.parts.filter((e) => e.chuteCubes && e.fd && e.fd.chute);
+    if (!chutes.length) return null;
+    const mp = ready(model, opts.fuel === undefined ? model.fuel : opts.fuel), a0 = env(body, 0), g = a0.g, m = mp.mass, ground = opts.ground || 0;
+    const st = chutes.map((e) => ({ e: e, state: 'armed', t0: 0 }));
+    let alt = opts.alt === undefined ? 5000 : opts.alt, v = opts.speed === undefined ? 100 : opts.speed, t = 0;
+    const dt = opts.dt || 0.05, events = [], samples = [];
+    let peakG = 0, openG = 0, nextSample = 0;
+    const pAtm = (a) => a.p * 0.009869232667160128;
+    const force = (a, V) => {
+      let f = 0;
+      const mach = a.sound > 0 ? V / a.sound : 0, qk = (0.5 * a.rho * V * V) / 1000;
+      for (const c of st) {
+        const cc = c.e.chuteCubes, fd = c.e.fd.chute;
+        let w1 = cc.packed, w2 = cc.packed, L = 0;
+        if (c.state === 'semi' || c.state === 'semiDone' || c.state === 'full') {
+          const dur = c.state === 'full' ? 1 / fd.full : 1 / fd.semi;
+          const prog = c.state === 'semiDone' ? 1 : Math.min(1, (t - c.t0) / dur);
+          L = Math.pow(prog, fd.curve);
+          if (c.state === 'full') { w1 = cc.semi; w2 = cc.full; } else { w1 = cc.packed; w2 = cc.semi; }
+        }
+        const one = (w) => { const q = cubeDrag(w, [0, -1, 0], mach, a.rho * V); return qk * q.areaDrag * P.cubeMult * q.pr * P.dragMult; };
+        f += (1 - L) * one(w1) + (L > 0 ? L * one(w2) : 0);
+      }
+      return f;
+    };
+    for (let i = 0; i < 400000; i++) {
+      const a = env(body, Math.max(0, alt));
+      for (const c of st) {
+        const fd = c.e.fd.chute, high = alt - ground;
+        const should = alt < fd.alt || high <= fd.alt;
+        if (c.state === 'armed' && (pAtm(a) > fd.open || should) && v > 1) { c.state = 'semi'; c.t0 = t; events.push({ t: t, alt: alt, speed: v, what: (c.e.id || 'chute') + ' semi-deployed' }); }
+        else if (c.state === 'semi' && t - c.t0 >= 1 / fd.semi) c.state = 'semiDone';
+        if ((c.state === 'semiDone' || c.state === 'semi') && should && (c.state === 'semiDone')) { c.state = 'full'; c.t0 = t; events.push({ t: t, alt: alt, speed: v, what: (c.e.id || 'chute') + ' fully deployed' }); }
+      }
+      const F = force(a, v), acc = g - F / m;       // down is positive
+      const gl = F / (m * 9.80665);
+      if (gl > peakG) peakG = gl;
+      if (st.some((c) => c.state === 'semi' || c.state === 'full') && t > 0 && gl > openG) openG = gl;
+      if (t >= nextSample) { samples.push({ t: t, alt: alt, speed: v, g: gl }); nextSample += 1; }
+      v = Math.max(0, v + acc * dt); alt -= v * dt; t += dt;
+      if (alt <= ground) { events.push({ t: t, alt: ground, speed: v, what: 'touchdown' }); return { events: events, touchdown: v, time: t, peakG: peakG, openG: openG, samples: samples, mass: m, chutes: chutes.length }; }
+    }
+    return { events: events, touchdown: v, time: t, peakG: peakG, openG: openG, samples: samples, mass: m, chutes: chutes.length, unfinished: true };
+  }
+
   /** Climb rate (m/s) and flight-path angle (degrees) at full throttle from the level-flight figures (the excess thrust over weight). */
   function climb(lv) {
     if (!lv || !lv.ok) return null;
@@ -1003,23 +1064,32 @@
     const liftAt = (V, al) => { const r = aero(model, a, Math.max(V, 0.1), al, 0, mp.cm), tt = thrust(model, a, Math.max(V, 0.1), 1, al); return { r: r, tt: tt, lift: r.L + dot(tt.F, r.lhat) }; };
     // the speed the lift at the take-off pitch carries the weight: the default rotation speed
     let vR = opts.rotate;
+    let vMin = null;
     if (vR === undefined) {
-      vR = null;
-      for (let V = 5; V <= 400; V *= 1.03) if (liftAt(V, pitch).lift >= W) { vR = V; break; }
-      if (vR === null) return null;
+      for (let V = 5; V <= 400; V *= 1.03) if (liftAt(V, pitch).lift >= W) { vMin = V; break; }
+      if (vMin === null) return null;
     }
-    let V = 0, x = 0, t = 0, al = ground, rotating = false, tr = 0;
-    for (let i = 0; i < 8000; i++) {
-      if (!rotating && V >= vR) rotating = true;
-      if (rotating) { al = Math.min(pitch, al + rate * 0.1); }
-      const st = liftAt(V, al);
-      if (st.lift >= W && (rotating || al >= pitch || ground >= pitch)) return { distance: x, time: t, vRotate: V, vR: vR, alpha: al, rotateTime: tr, tail: opts.tail };
-      const accel = (dot(st.tt.F, st.r.vhat) - st.r.D - mu * Math.max(0, W - st.lift)) / mp.mass;
-      if (accel <= 0.01 && V > 1) return null;
-      const dt = rotating ? 0.1 : Math.min(0.5, 1 / Math.max(accel, 0.5));
-      V += accel * dt; x += V * dt; t += dt; if (rotating) tr += dt;
+    // a craft short of thrust cannot swing its nose up at that speed (the drag of the lift stops it accelerating): a pilot rolls faster first, so later rotation speeds are tried
+    const tries = opts.rotate !== undefined ? [opts.rotate] : [1, 1.15, 1.3, 1.5, 1.75, 2, 2.4].map((k) => vMin * k);
+    for (const vr of tries) {
+      const r = run(vr);
+      if (r) return r;
     }
     return null;
+    function run(vR) {
+      let V = 0, x = 0, t = 0, al = ground, rotating = false, tr = 0;
+      for (let i = 0; i < 8000; i++) {
+        if (!rotating && V >= vR) rotating = true;
+        if (rotating) { al = Math.min(pitch, al + rate * 0.1); }
+        const st = liftAt(V, al);
+        if (st.lift >= W && (rotating || al >= pitch || ground >= pitch)) return { distance: x, time: t, vRotate: V, vR: vR, alpha: al, rotateTime: tr, tail: opts.tail };
+        const accel = (dot(st.tt.F, st.r.vhat) - st.r.D - mu * Math.max(0, W - st.lift)) / mp.mass;
+        if (accel <= 0.01 && V > 1) return null;
+        const dt = rotating ? 0.1 : Math.min(0.5, 1 / Math.max(accel, 0.5));
+        V += accel * dt; x += V * dt; t += dt; if (rotating) tr += dt;
+      }
+      return null;
+    }
   }
 
   /**
@@ -1105,5 +1175,5 @@
     return { rows: rows, bestRange: best((r) => r.range && r.range.perUnit, 1), bestEndurance: best((r) => r.endurance && r.endurance.flow, -1), fastest: best((r) => r.vmax, 1) };
   }
 
-  return { stability: stability, speeds: speeds, cruiseAltitudes: cruiseAltitudes, dynamics: dynamics, eigen: eigen, turn: turn, rotorControl: rotorControl, chuteSpeed: chuteSpeed, inertia: inertia, authority: authority, lateral: lateral, rotorLevel: rotorLevel, rotorEnvelope: rotorEnvelope, rotorRun: rotorRun, capOf: capOf, ready: ready, hover: hover, level: level, climb: climb, envelope: envelope, cruise: cruise, takeoff: takeoff, bestTakeoff: bestTakeoff, bladePitch: bladePitch, moment: moment, G0: G0, curve: curve, env: env, build: build, aero: aero, thrust: thrust, rotorThrust: rotorThrust, pitchSigns: pitchSigns, orientation: orientation, massProps: massProps, rot: rot, dot: dot, add: add, sub: sub, mul: mul, cross: cross, unit: unit, OXYGEN: OXYGEN };
+  return { stability: stability, speeds: speeds, cruiseAltitudes: cruiseAltitudes, dynamics: dynamics, eigen: eigen, turn: turn, rotorControl: rotorControl, chuteSpeed: chuteSpeed, chuteDescent: chuteDescent, inertia: inertia, authority: authority, lateral: lateral, rotorLevel: rotorLevel, rotorEnvelope: rotorEnvelope, rotorRun: rotorRun, capOf: capOf, ready: ready, hover: hover, level: level, climb: climb, envelope: envelope, cruise: cruise, takeoff: takeoff, bestTakeoff: bestTakeoff, bladePitch: bladePitch, moment: moment, G0: G0, curve: curve, env: env, build: build, aero: aero, thrust: thrust, rotorThrust: rotorThrust, pitchSigns: pitchSigns, orientation: orientation, massProps: massProps, rot: rot, dot: dot, add: add, sub: sub, mul: mul, cross: cross, unit: unit, OXYGEN: OXYGEN };
 });

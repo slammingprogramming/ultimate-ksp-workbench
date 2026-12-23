@@ -90,6 +90,47 @@ const files = [];
   }
 })(path.join(ksp, 'GameData'));
 
+
+// The direction an air intake faces, in the part's own frame: the +Z of the model's `intakeTransformName` transform, turned by the rotations of the transforms
+// before it in the part's .mu model file (colliders left out; the model files list a transform's ancestors before it). Stack intakes come out as +Y (the axis of the
+// part), the radial ones (the air scoop, the radial ram intake) as +Z, so a side-mounted scoop is NOT pointing along the part's Y. Null when the model is not beside the cfg.
+function muTransforms(buf) {
+  const out = [];
+  for (let i = 0; i + 60 < buf.length; i++) {
+    const L = buf[i];
+    if (L < 1 || L >= 48 || i + 1 + L + 40 > buf.length) continue;
+    let ok = true;
+    for (let k = 0; k < L; k++) { const c = buf[i + 1 + k]; if (c < 32 || c > 126) { ok = false; break; } }
+    if (!ok) continue;
+    const name = buf.toString('latin1', i + 1, i + 1 + L);
+    if (!/^[A-Za-z_][\w .\-]*$/.test(name)) continue;
+    const f = []; for (let k = 0; k < 10; k++) f.push(buf.readFloatLE(i + 1 + L + 4 * k));
+    const n = Math.hypot(f[3], f[4], f[5], f[6]);
+    if (!(Math.abs(n - 1) < 2e-3) || f.some((x) => !isFinite(x) || Math.abs(x) >= 1e4) || f.slice(7).some((x) => Math.abs(x) < 0.001 || Math.abs(x) > 1000)) continue;
+    out.push({ name: name, q: f.slice(3, 7) });
+  }
+  return out;
+}
+const qmul = (a, b) => [a[3] * b[0] + a[0] * b[3] + a[1] * b[2] - a[2] * b[1], a[3] * b[1] - a[0] * b[2] + a[1] * b[3] + a[2] * b[0], a[3] * b[2] + a[0] * b[1] - a[1] * b[0] + a[2] * b[3], a[3] * b[3] - a[0] * b[0] - a[1] * b[1] - a[2] * b[2]];
+function qrot(q, v) {
+  const [x, y, z, w] = q, t = [2 * (y * v[2] - z * v[1]), 2 * (z * v[0] - x * v[2]), 2 * (x * v[1] - y * v[0])];
+  return [v[0] + w * t[0] + (y * t[2] - z * t[1]), v[1] + w * t[1] + (z * t[0] - x * t[2]), v[2] + w * t[2] + (x * t[1] - y * t[0])];
+}
+function intakeAxis(cfgFile, transformName) {
+  const dir = path.dirname(cfgFile);
+  let mus; try { mus = fs.readdirSync(dir).filter((x) => /\.mu$/i.test(x)); } catch (e) { return null; }
+  for (const m of mus) {
+    const tr = muTransforms(fs.readFileSync(path.join(dir, m)));
+    const k = tr.findIndex((t) => t.name === transformName);
+    if (k < 0) continue;
+    let q = [0, 0, 0, 1];
+    for (const t of tr.slice(0, k + 1)) { if (/col/i.test(t.name)) continue; q = qmul(q, t.q); }
+    const a = qrot(q, [0, 0, 1]).map((x) => Math.round(x * 1000) / 1000 + 0);
+    return a;
+  }
+  return null;
+}
+
 const parts = {};
 const vec = (s) => String(s).split(',').map(Number);
 const bool = (v, d) => (v === undefined ? d : /^true$/i.test(v));
@@ -116,6 +157,7 @@ for (const f of files) {
     }
     const bl = num(kv(n, 'bodyLiftMultiplier'));
     if (bl !== undefined) rec.bodyLift = bl;
+    let chute = null, rw = null; const alts = [];
     const lifts = [], intakes = [], jets = [], rotors = [], wheels = [], docks = [], servos = [], susp = [], steer = [], brakes = [];
     for (const m of kids(n, 'MODULE')) {
       const mn = kv(m, 'name');
@@ -140,9 +182,25 @@ for (const f of files) {
           if (bool(kv(m, 'ignoreRoll'), false)) l.noRoll = 1;
         }
         lifts.push(l);
+      } else if (mn === 'ModuleAlternator') {
+        // charge per second at full output of the engine mode (or rotor) it is tied to; the game scales it by the engine's normalised output (throttle)
+        const r = kids(m, 'RESOURCE').find((x) => kv(x, 'name') === 'ElectricCharge');
+        if (r) alts.push({ mode: kv(m, 'engineName') || '', rate: num(kv(r, 'rate'), 0), rotor: bool(kv(m, 'roboticRotorMode'), false) ? 1 : undefined });
+      } else if (mn === 'ModuleReactionWheel') {
+        // torque in kN m about each axis and the charge it draws at full use; a part with several wheels adds them
+        const ec = kids(m, 'RESOURCE').filter((r) => kv(r, 'name') === 'ElectricCharge').map((r) => num(kv(r, 'rate'), 0))[0] || 0;
+        rw = rw || { pitch: 0, yaw: 0, roll: 0, ec: 0 };
+        rw.pitch += num(kv(m, 'PitchTorque'), 0); rw.yaw += num(kv(m, 'YawTorque'), 0); rw.roll += num(kv(m, 'RollTorque'), 0); rw.ec += ec;
+      } else if (mn === 'ModuleParachute') {
+        // the opening sequence (ModuleParachute.FixedUpdate): armed -> semi-deployed once the static pressure (atm) passes minAirPressureToOpen, -> fully deployed below deployAltitude
+        // (above sea level, or ground within that distance below); the animations last 1 / speed seconds and the drag follows (progress ^ deploymentCurve) between the drag cubes
+        chute = { open: num(kv(m, 'minAirPressureToOpen'), 0.01), alt: num(kv(m, 'deployAltitude'), 500), semi: num(kv(m, 'semiDeploymentSpeed'), 1), full: num(kv(m, 'deploymentSpeed'), 1), curve: num(kv(m, 'deploymentCurve'), 2.5),
+          maxTemp: num(kv(m, 'chuteMaxTemp'), 600), cut: num(kv(m, 'autoCutSpeed'), 0.5) };
       } else if (mn === 'ModuleResourceIntake') {
         intakes.push({ res: kv(m, 'resourceName') || 'IntakeAir', area: num(kv(m, 'area'), 0.01), speed: num(kv(m, 'intakeSpeed'), 30), scalar: num(kv(m, 'unitScalar'), 0.4),
           mach: curve(m, 'machCurve'), oxygen: bool(kv(m, 'checkForOxygen'), true), water: bool(kv(m, 'underwaterOnly'), false) ? 1 : undefined });
+        const ax = intakeAxis(f, kv(m, 'intakeTransformName') || 'Intake');
+        if (ax && !(Math.abs(ax[1] - 1) < 0.01)) intakes[intakes.length - 1].axis = ax;      // only stored when it is not the part's +Y
       } else if (mn === 'ModuleEngines' || mn === 'ModuleEnginesFX') {
         jets.push({ id: kv(m, 'engineID') || 'Default', vel: bool(kv(m, 'useVelCurve'), false) ? curve(m, 'velCurve') : undefined, atm: bool(kv(m, 'useAtmCurve'), false) ? curve(m, 'atmCurve') : undefined,
           flow: bool(kv(m, 'atmChangeFlow'), false) ? 1 : 0, isp: curve(m, 'atmosphereCurve'), flameout: num(kv(m, 'flameoutBar'), 0.1), machLimit: num(kv(m, 'machLimit')),
@@ -201,6 +259,9 @@ for (const f of files) {
     if (Object.keys(th).length) rec.th = th;
     if (lifts.length) rec.lift = lifts;
     if (intakes.length) rec.intake = intakes;
+    if (chute) rec.chute = chute;
+    if (rw) rec.rw = rw;
+    if (alts.length) rec.alt = alts;
     if (jets.some((j) => j.vel || j.atm || j.flow || j.isp)) rec.eng = jets;
     if (rotors.length) rec.rotor = rotors;
     if (wheels.length) rec.wheel = wheels;

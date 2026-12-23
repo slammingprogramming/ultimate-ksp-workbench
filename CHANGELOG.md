@@ -4,6 +4,14 @@ All notable changes to KSP CommNet Workbench. Versions follow [Semantic Versioni
 
 ## [Unreleased]
 
+### Added (maneuvers, intake fix)
+- **Maneuvers tab** (`js/maneuver.js`, `js/ui-maneuver.js`, docs/maneuvers.md): gravity-assist calculator (turn, periapsis for a wanted turn, speed and orbit after the pass seen from the star), aerobraking passes through the world's own atmosphere curves with the periapsis that gives a wanted apoapsis in one pass, orbit lifetime in an atmosphere, burn time and the start before a manoeuvre node from a craft's stages, and a delta-v table of the system from a parking orbit (cheapest windows, simulated climbs).
+- **Air intakes face the way their model faces**: the radial air scoop and the radial ram intake open along +Z of the part, not +Y, which the data builder now reads from the `.mu` model files. The shipped Albatross 3 was starved of air at every speed in the model (flat 9 units/s) and now takes off (about 385 m); the earlier explanation in the notes (low-speed starvation) was wrong and is corrected.
+- **Parachute opening sequence** (Aircraft tab, `Aero.chuteDescent`): the game's states (armed, semi-deployed above the opening pressure, fully deployed under the deploy height), the animation times and drag blending read from `ModuleParachute`, giving where each chute opens, the opening load and the touchdown speed.
+- **Turning in space** (Maneuvers tab, `js/handling.js`): reaction-wheel torque of every part over the craft's moment of inertia gives the turning acceleration and the time to turn 45, 90 and 180 degrees about each axis, and the delta-v the monopropellant holds. RCS thruster torque is not computed.
+- **Alternators** counted in the charge line of the turning card (rate x throttle, read from the part files).
+- A jet craft with no air intake part at all is warned about; take-off tries later rotation speeds when the first leaves too little thrust to swing the nose up.
+
 ### Added (rocks and contracts)
 - **Rock quads** (`js/rocs.js`, Resources tab "Which ground quads hold rocks"): the game's cube-sphere quads (names, geometry, the deepest level of each body, the area it measures), the biome rule and the seeded count and roll, run for every quad around a point with a save's rock seed. The spot inside a quad is not computed (the draws after `Random.rotation` are in Unity's native code); nothing was compared with a rock in the game. `tools/unityscan` now writes `levels.json` (the quad levels).
 - **Contract batches** (Career tab): contracts made in one refresh share their weights, so a batch is checked against the weights of the save and the totals that would have explained it are listed; why contract details cannot be ported (a random GUID is mixed into their seed) is in the docs.

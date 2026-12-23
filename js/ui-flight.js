@@ -354,7 +354,19 @@
           parts.push(h('div', { class: 'card' }, h('h3', {}, 'Parachutes on ' + body.name),
             h('div', { class: 'scroll' }, h('table', {}, h('thead', {}, h('tr', {}, ['Height', 'Speed under the chutes m/s', 'Verdict'].map((t) => h('th', { text: t })))),
               h('tbody', {}, pc.rows.map((r) => h('tr', {}, [km(r.alt), r.speed === null ? '–' : f1(r.speed), r.speed === null ? r.reason : r.speed <= 10 ? 'soft landing (about 10 m/s or less)' : r.speed <= 20 ? 'hard but usually survivable for the pod, legs and engines may break' : 'too fast'].map((x) => h('td', { text: x }))))))),
-            h('p', { class: 'hint' }, pc.chutes + ' parachute' + (pc.chutes > 1 ? 's' : '') + ' deployed fully, the whole craft at ' + f1(pc.mass) + ' t (the propellant left is the Fuel setting above). The rest of the craft drag is left out, so the speeds are a little high. Opening height, the slow semi-deployed stage and chute failure above their safe speed are not modelled.')));
+            h('p', { class: 'hint' }, pc.chutes + ' parachute' + (pc.chutes > 1 ? 's' : '') + ' deployed fully, the whole craft at ' + f1(pc.mass) + ' t (the propellant left is the Fuel setting above). The rest of the craft drag is left out, so the speeds are a little high. Below: the opening sequence of the game flown from a height and speed of your choice. A chute failing above its safe deploy speed (its heat limit) is not modelled.')));
+          // the opening sequence: where each chute opens, the load while it opens and the touchdown speed
+          const cd = s.chute || (s.chute = { alt: 5000, speed: 150, ground: 0 });
+          const op = Sim.chuteOpening(craft, body, { fuel: s.fuel, alt: cd.alt, speed: cd.speed, ground: cd.ground });
+          parts.push(h('div', { class: 'card' }, h('h3', {}, 'Opening the parachutes on ' + body.name),
+            h('p', { class: 'hint' }, 'Every chute is armed at the start of the fall. It opens semi-deployed once the air pressure passes its opening pressure and the craft is moving, and fully deployed below its deploy height (above sea level, or with the ground that close below), as the game does it; the drag moves between the packed, semi and deployed shapes over the animation time. Straight down, drag from the chutes only.'),
+            h('div', { class: 'row' }, field('Start height m', num(cd.alt, (v) => { cd.alt = v === null ? 5000 : Math.max(0, v); changed(); }, { size: 7, label: 'Chute start height' })),
+              field('Falling speed m/s', num(cd.speed, (v) => { cd.speed = v === null ? 150 : Math.max(0, v); changed(); }, { size: 6, label: 'Chute start speed' })),
+              field('Ground height above sea level m', num(cd.ground, (v) => { cd.ground = v === null ? 0 : Math.max(0, v); changed(); }, { size: 6, label: 'Ground height' }))),
+            op.ok ? [h('div', { class: 'scroll' }, h('table', {}, h('thead', {}, h('tr', {}, ['What happens', 'Height', 'Speed m/s', 'Time s'].map((t) => h('th', { text: t })))),
+              h('tbody', {}, op.events.map((e) => h('tr', {}, [e.what, km(e.alt), f1(e.speed), f1(e.t)].map((x) => h('td', { text: x }))))))),
+              h('p', { class: op.touchdown > 10 ? 'status bad' : '', text: 'Touchdown at ' + f1(op.touchdown) + ' m/s after ' + f0(op.time) + ' s; the worst load while a chute opens is ' + f1(op.openG) + ' g (the pod and the kerbals take it, parts that hang on the craft may not). ' + (op.touchdown > 10 ? 'Too fast for a soft landing: more or larger chutes, or open higher.' : '') })] : h('p', { class: 'status bad', text: op.reason })));
+
         }
       }
 

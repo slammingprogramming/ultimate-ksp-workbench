@@ -54,7 +54,7 @@ async function main() {
     await page.goto(base);
     await page.waitForSelector('#tabs button');
     const tabs = await page.$$eval('#tabs button', (bs) => bs.map((b) => b.id));
-    assert.deepEqual(tabs, ['tabbtn-chain', 'tabbtn-finder', 'tabbtn-reach', 'tabbtn-scenario', 'tabbtn-tracker', 'tabbtn-planner', 'tabbtn-netplan', 'tabbtn-energy', 'tabbtn-network', 'tabbtn-reentry', 'tabbtn-transfer', 'tabbtn-rendezvous', 'tabbtn-heat', 'tabbtn-career', 'tabbtn-missions', 'tabbtn-missionfile', 'tabbtn-landing', 'tabbtn-flight', 'tabbtn-rover', 'tabbtn-optimize', 'tabbtn-resources', 'tabbtn-antennas', 'tabbtn-help']);
+    assert.deepEqual(tabs, ['tabbtn-chain', 'tabbtn-finder', 'tabbtn-reach', 'tabbtn-scenario', 'tabbtn-tracker', 'tabbtn-planner', 'tabbtn-netplan', 'tabbtn-energy', 'tabbtn-network', 'tabbtn-reentry', 'tabbtn-transfer', 'tabbtn-rendezvous', 'tabbtn-heat', 'tabbtn-maneuver', 'tabbtn-career', 'tabbtn-missions', 'tabbtn-missionfile', 'tabbtn-landing', 'tabbtn-flight', 'tabbtn-rover', 'tabbtn-optimize', 'tabbtn-resources', 'tabbtn-antennas', 'tabbtn-help']);
     for (const id of tabs) {
       await page.click('#' + id);
       const panel = '#tab-' + id.replace('tabbtn-', '');
@@ -128,6 +128,13 @@ async function main() {
     await page.waitForSelector('#tab-heat >> text=held at the goal temperature', { timeout: 10000 });
     assert.ok(!/null|undefined|NaN/.test(await page.innerText('#tab-heat')), 'heat tab shows no null/undefined/NaN');
     step('heat and radiators');
+
+    await page.click('#tabbtn-maneuver');
+    await page.waitForSelector('#tab-maneuver >> text=Gravity assist', { timeout: 30000 });
+    await page.waitForSelector('#tab-maneuver >> text=Aerobraking and orbit lifetime', { timeout: 10000 });
+    await page.waitForSelector('#tab-maneuver >> text=When to start a burn', { timeout: 10000 });
+    assert.ok(!/null|undefined|NaN/.test(await page.innerText('#tab-maneuver')), 'maneuvers tab shows no null/undefined/NaN');
+    step('maneuvers');
 
     await page.click('#tabbtn-missionfile');
     await page.setInputFiles('#tab-missionfile input[aria-label="Mission files"]', require('path').join(__dirname, '..', 'fixtures', 'mini.mission'));

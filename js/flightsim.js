@@ -624,6 +624,16 @@
     return { ok: true, rows: rows, chutes: chutes, mass: mass };
   }
 
+  /** A descent under the parachutes with the game's opening sequence (armed, semi-deployed above the opening pressure, fully deployed under the deploy height): see Aero.chuteDescent.
+   *  opts: alt, speed, ground, fuel (default 0.1). Returns { ok, ... } with the events, the touchdown speed and the worst opening load. */
+  function chuteOpening(craft, body, opts) {
+    opts = opts || {};
+    if (!(body.atmo > 0)) return { ok: false, reason: (body.id || 'This body') + ' has no air for parachutes.' };
+    const model = A.build(craft, { chutes: true, gear: 'up', fuel: opts.fuel === undefined ? 0.1 : opts.fuel, forward: opts.forward, up: opts.up });
+    const r = A.chuteDescent(model, body, opts);
+    return r ? Object.assign({ ok: true }, r) : { ok: false, reason: 'This craft has no parachute.' };
+  }
+
   /** How good a result is, for comparing runs: an orbit beats everything (less propellant is better), otherwise the higher periapsis wins. */
   const score = (r) => (r.ok ? 1e6 - r.propellantUsed : r.pe);
   /** The dynamic-pressure limits worth trying when the guidance is searched (Pa). */
@@ -649,5 +659,5 @@
     return best;
   }
 
-  return { simulate: simulate, descend: descend, landing: landing, parachute: parachute, orbitOf: orbitOf, makeStaging: makeStaging, score: score, QLIST: QLIST, candidates: candidates, search: search };
+  return { simulate: simulate, descend: descend, landing: landing, parachute: parachute, chuteOpening: chuteOpening, orbitOf: orbitOf, makeStaging: makeStaging, score: score, QLIST: QLIST, candidates: candidates, search: search };
 });

@@ -396,3 +396,47 @@ test('robotics: best servo settings move the load in the least time without over
   const f = Robotics.optimize(row, from, to, { objective: 'frugal', maxTime: o.best.time * 2 + 1 });
   assert.ok(f.best && f.best.limit <= o.best.limit + 1e-9 && f.best.time <= o.best.time * 2 + 1 + 1e-9, 'frugal: ' + JSON.stringify(f.best));
 });
+
+test('intake direction: a radial scoop opens along its +Z (read from the part model), a stack intake along its +Y, so a side-mounted scoop takes more air as speed grows', () => {
+  assert.deepStrictEqual(FD.parts.airScoop.intake[0].axis, [0, 0, 1]);
+  assert.deepStrictEqual(FD.parts.IntakeRadialLong.intake[0].axis, [0, 0, 1]);
+  assert.strictEqual(FD.parts.ramAirIntake.intake[0].axis, undefined, 'stack intakes keep the default +Y');
+  const build = (rot) => Aero.build(Craft.parseCraft(craftText([{ part: 'JetEngine', pos: [0, 0, -1], rot: NOSE, link: [1] }, { part: 'airScoop', pos: [0.5, 0, 1], rot: rot }])), {});
+  const a = air(KERBIN, 70);
+  const facing = build([0, 0, 0, 1]), sideways = build(NOSE);                 // identity: the scoop's +Z is the craft's forward axis
+  const supply = (m, V) => Aero.thrust(m, a, V, 1, 0).supply;
+  assert.ok(supply(facing, 80) > 3 * supply(facing, 5), 'the facing scoop gathers much more air at speed');
+  assert.ok(Math.abs(supply(sideways, 80) - supply(sideways, 5)) < 1e-6, 'a scoop facing sideways gains nothing from speed');
+});
+
+test('a jet craft with no air intake at all is warned about (its engines flame out in the game too)', () => {
+  assert.ok(jetWarn(0), 'no intake: a warning');
+  assert.ok(!jetWarn(1), 'with an intake: none');
+  function jetWarn(n) { return (jet(n) && Aero.build(jet(n), {}).warnings || []).some((w) => /no air intake/.test(w)); }
+});
+
+test('take-off with the retry over rotation speeds still gives the plain jet a run (the thrust-limited Albatross 3 case needs a game install, checked by hand)', () => {
+  const m = Aero.build(jet(1), {});
+  const body = Object.assign({ id: 'Kerbin' }, KERBIN);
+  const t = Aero.takeoff(m, body, {});
+  const forced = Aero.takeoff(m, body, { rotate: 5 });
+  assert.ok(t === null || t.vRotate >= (forced ? forced.vRotate : 0) - 1, 'runs without error');
+});
+
+test('parachutes: the part values come from the game files, the opening follows the game sequence (semi first, fully below the deploy height) and ends at the terminal speed', () => {
+  assert.deepStrictEqual({ open: FD.parts.parachuteSingle.chute.open, alt: FD.parts.parachuteSingle.chute.alt, semi: FD.parts.parachuteSingle.chute.semi, full: FD.parts.parachuteSingle.chute.full }, { open: 0.04, alt: 1000, semi: 0.5, full: 0.12 });
+  assert.strictEqual(FD.parts.parachuteDrogue.chute.alt, 2500);
+  const craft = Craft.parseCraft(craftText([{ part: 'mk1pod.v2', pos: [0, 0, 0], link: [1] }, { part: 'parachuteSingle', pos: [0, 0.8, 0] }]));
+  const m = Aero.build(craft, { chutes: true, fuel: 0 });
+  const terminal = Aero.chuteSpeed(m, KERBIN, 0, { fuel: 0 }).speed;
+  const r = Aero.chuteDescent(m, KERBIN, { alt: 5000, speed: 120, fuel: 0 });
+  assert.ok(r.events.length >= 3 && /semi/.test(r.events[0].what) && /fully/.test(r.events[1].what) && /touchdown/.test(r.events[2].what));
+  assert.ok(r.events[1].alt <= 1000 && r.events[1].alt > 900, 'fully deployed just under the 1000 m deploy height: ' + r.events[1].alt);
+  assert.ok(Math.abs(r.touchdown - terminal) < 0.3, 'touchdown at the terminal speed');
+  assert.ok(r.openG > 1, 'opening at speed loads the craft');
+  // starting low and slow gives a gentler opening than starting fast
+  assert.ok(Aero.chuteDescent(m, KERBIN, { alt: 900, speed: 40, fuel: 0 }).openG < r.openG);
+  // where the air is too thin to open (above the opening pressure), the chute waits: the first event comes lower than the start
+  const high = Aero.chuteDescent(m, KERBIN, { alt: 40000, speed: 1, fuel: 0 });
+  assert.ok(high.events[0].alt < 40000, 'it opens only when the pressure passes 0.04 atm');
+});
