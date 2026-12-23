@@ -115,3 +115,7 @@ The Career tab's **Research lab** card runs the Mobile Processing Lab: data stor
 ### What a result is worth to the research lab
 
 The lab does not store a result's transmission value. The game works out the lab's own number for each result (`ExperimentResultDialogPage.UpdatePageLabValue`): the result's recovery value in science points, times `1 + SurfaceBonus` (0.1) if the vessel with the lab is landed, times `1 + ContextBonus` (0.25) if the result was made at the body the lab is at, times `homeworldMultiplier` (0.1) if the lab is landed or splashed at the home world (a lab on the ground at Kerbin gets a tenth), then rounded. That number is the data the lab stores against its 750 limit and, times the converter's multiplier (5), the science it pays out. The Research lab card on the Career tab computes it. **Transmitting gets no lab bonus.** The bonus a transmission shows in the result dialog comes from signal strength (the Network tab's science card), capped so it never pays more than the result's value.
+
+## Kerbal experience
+
+The card *Kerbal experience: points a flight earns* applies the game's rules (read from `KerbalRoster`): each body a flight visits counts once, for its best event there, worth the event type's points times the body's recovery value. Home-world / away figures: orbit 2 / 1.5, flyby 1.5 / 1, flight 1 / 2, suborbit 1 / 0, escape 0 / 1, landing 0 / 2.3, flag 0 / 2.5. A flight that ends in a death scores nothing. Levels come at 2, 8, 16, 32 and 64 points. The Astronaut Complex training is not modelled.
