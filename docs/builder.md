@@ -38,6 +38,16 @@ Each problem the checks find comes with a plain sentence and, where there is an 
 | Plane that sits on its tail or noses over | Reported, with the distance. |
 | No command part, engines with no propellant, TWR below 1 at launch, plane that cannot take off | Reported. |
 
+## Optimising
+
+The Optimise card changes the craft you are looking at; the figures and checks follow at once.
+
+- **Trim fuel to the target** (rockets): enter the delta-v you need (about 3,400 m/s reaches a low Kerbin orbit; the Maneuvers tab lists every other trip) and every tank is filled to the same share, the smallest share that still gives it, found by bisection. Liquid fuel and oxidiser are scaled together so the mixture stays right. A lighter rocket costs less and has more thrust-to-weight. If even full tanks fall short it says so and leaves the tanks full.
+- **Fill every tank**.
+- **Balance the wings** (planes): the main wings (the lifting surfaces with the most area, with whatever hangs on them) slide along the fuselage until the neutral point is behind the centre of mass by about 4% of the plane's length; tail surfaces stay. The stock Aeris 3A, with its wings pushed 1.2 m forward, is brought back to a stable plane this way.
+
+Attach positions on a plane are chosen with the Right / Below / Left / Above buttons (angle 0 is the right side of a fuselage, 90 the belly); tick *Mirror it* to get the left side too.
+
 ## Opening crafts from the game
 
 **Open .craft** reads crafts saved by KSP 1.10 and later without loss (every part, node, module and field it does not understand is kept and written back). Older crafts are read too; parts the game has retired (`zDeprecated`: for example the old Mainsail, the old Octo probe core) are in the catalogue, marked, and noted in the checks. A part that is in no catalogue (a mod part) is kept as it is, and listed as a warning.

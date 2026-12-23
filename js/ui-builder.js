@@ -255,6 +255,8 @@
             field('Roll °', num(pl.roll, (v) => { pl.roll = v || 0; App.saveState(); }, { size: 4, label: 'Roll' })),
             field('Copies round the axis', num(pl.count, (v) => { pl.count = Math.max(1, Math.round(v || 1)); App.saveState(); }, { size: 3, label: 'Copies', min: 1 }))));
         } else if (canSrf) {
+          if (doc.type === 'SPH') rows.push(h('div', { class: 'row' }, h('span', { class: 'hint', text: 'Round a fuselage: ' }),
+            [['Right', 0], ['Below', 90], ['Left', 180], ['Above', 270]].map(([t, a2]) => h('button', { type: 'button', class: 'chip' + (Math.round(pl.angle) % 360 === a2 ? ' on' : ''), onclick: () => { pl.angle = a2; App.saveState(); render(); } }, t))));
           rows.push(h('div', { class: 'row' },
             field('Round the part °', num(pl.angle, (v) => { pl.angle = v || 0; App.saveState(); }, { size: 4, label: 'Angle' })),
             field('Height m', num(pl.height, (v) => { pl.height = v || 0; App.saveState(); }, { size: 4, label: 'Height' })),
@@ -340,7 +342,7 @@
       const a = an.aero || {};
       const rows = [
         ['Mass', f2(an.mass) + ' t (dry ' + f2(an.dryMass) + ')'], ['Price', f0(an.cost) + ' funds'], ['Parts', String(an.parts) + (an.crew ? ' · crew ' + an.crew : '')],
-        ['Delta-v', f0(an.dv) + ' m/s (at sea level ' + f0(an.dvAsl) + ')'], ['Thrust-to-weight', f2(an.twr) + ' · ' + f0(an.thrust) + ' kN at sea level'],
+        [doc.type === 'SPH' ? 'Delta-v (engines as rockets)' : 'Delta-v', f0(an.dv) + ' m/s (at sea level ' + f0(an.dvAsl) + ')'], ['Thrust-to-weight', f2(an.twr) + ' · ' + f0(an.thrust) + ' kN at sea level'],
         ['Centre of mass', f2(an.cmAlong) + ' m from the tail of ' + f1(an.length) + ' m'],
       ];
       if (a.pitchMargin !== null && a.pitchMargin !== undefined) rows.push(['Stability (pitch)', (a.pitchStable ? 'stable, ' : 'UNSTABLE, ') + f2(Math.abs(a.pitchMargin)) + ' m ' + (a.pitchMargin >= 0 ? 'behind' : 'ahead of') + ' the centre of mass']);
@@ -365,9 +367,27 @@
           h('div', { class: 'row' }, field('Air speed m/s', speed), field('Altitude m', alt)),
           h('p', { class: 'hint', text: 'Air figures at the speed and altitude above, at zero angle of attack. Fuel is as set on the tanks.' })),
         h('div', { class: 'card' }, h('h3', { text: issues.filter((x) => x.severity !== 'info').length ? 'What to look at' : 'No problems found' }), issueEls.length ? h('ul', { class: 'bld-issues' }, issueEls) : h('p', { class: 'hint', text: 'Nothing the checks can see. They cover staging, command, thrust balance, stability, one-sided drag and fuel reach; not everything that can go wrong in flight.' })),
+        optimiseCard(),
         h('div', { class: 'card' }, h('h3', { text: 'Stages' }), stageText.length ? h('ol', { class: 'bld-stages', reversed: true }, stageText.map((s) => h('li', { value: s.stage, text: 'Stage ' + s.stage + ': ' + s.text }))) : h('p', { class: 'hint', text: 'Nothing is staged yet.' }),
           an.stages && an.stages.length ? h('div', { class: 'scroll' }, h('table', {}, h('thead', {}, h('tr', {}, ['Stage', 'Delta-v', 'Burn', 'Thrust/weight', 'Mass'].map((t, k) => h('th', { class: k ? 'num' : '', text: t })))),
             h('tbody', {}, an.stages.filter((s) => s.dv > 0).map((s) => h('tr', {}, h('td', { text: String(s.stage) }), h('td', { class: 'num', text: f0(s.dv) + ' m/s' }), h('td', { class: 'num', text: s.time ? f0(s.time) + ' s' : '–' }), h('td', { class: 'num', text: f2(s.twr) }), h('td', { class: 'num', text: f2(s.m0) + ' → ' + f2(s.m1) + ' t' })))))) : null));
+    }
+
+    // ---- optimisers ----------------------------------------------------------------------------------------------------------------------------------------------------------
+    function optimiseCard() {
+      const s = S();
+      const run = (fn) => { try { const r = fn(); status = r && r.text ? r.text : ''; changed(true); } catch (e) { say(e.message); } };
+      const rows = [];
+      if (doc.type === 'VAB') {
+        rows.push(h('p', { class: 'hint', text: 'Carry only the fuel a delta-v needs (every tank filled to the same share, so the mixture stays right): less mass, less money, more thrust-to-weight. About 3,400 m/s reaches a low Kerbin orbit; the Maneuvers tab has the delta-v of every other trip.' }));
+        rows.push(h('div', { class: 'row' }, field('Target delta-v (m/s)', num(s.target, (v) => { s.target = v === null ? 3400 : Math.max(0, v); App.saveState(); }, { size: 6, label: 'Target delta-v' })),
+          btn('Trim fuel to the target', () => run(() => C.trimFuel(doc, s.target || 3400))), btn('Fill every tank', () => run(() => C.fillTanks(doc)))));
+      } else {
+        rows.push(h('p', { class: 'hint', text: 'A plane is steady in pitch when its centre of mass is a little ahead of the point where the lift acts. This slides the main wings along the fuselage (tail surfaces stay) until the margin is about 4% of the length.' }));
+        rows.push(h('div', { class: 'row' }, btn('Balance the wings', () => run(() => C.balancePlane(doc))), btn('Fill every tank', () => run(() => C.fillTanks(doc)))));
+      }
+      rows.push(h('p', { class: 'hint', text: 'Each button changes the craft you see; the delta-v, mass and checks above follow at once. Nothing is saved to a file until you press Download.' }));
+      return h('div', { class: 'card' }, h('h3', { text: 'Optimise' }), rows);
     }
 
     // ---- top bar -----------------------------------------------------------------------------------------------------------------------------------------------------------

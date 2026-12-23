@@ -277,7 +277,7 @@
 
   // ---- problems and fixes -----------------------------------------------------------------------------------------------------------------------------------------------
   /** Rules of thumb (not the game's): thresholds in one place so the page can show them. */
-  const LIMITS = { yawShare: 0.01, thrustArm: 0.05, minTwrLaunch: 1.1 };      // yawShare: the drag's turning moment over (drag x length); thrustArm: metres the thrust line may miss the centre of mass
+  const LIMITS = { yawShare: 0.01, thrustArm: 0.05, thrustArmPlane: 0.15, minTwrLaunch: 1.1 };      // yawShare: the drag's turning moment over (drag x length); thrustArm: metres the thrust line may miss the centre of mass
 
   /** The problems in an analysis, worst first. Each: {id, severity ('error'|'warn'|'info'), text, fix?: {label, apply(doc)}}. */
   function check(doc, an, opts) {
@@ -307,7 +307,7 @@
     const sph = type === 'SPH';
     const mag = off ? Math.hypot(off.pitch, off.yaw, off.roll) : 0;
     const armShown = off ? (sph ? (mag > 0 ? off.arm * Math.abs(off.yaw) / mag : 0) : off.arm) : 0;
-    if (off && armShown > LIMITS.thrustArm) {
+    if (off && armShown > (sph ? LIMITS.thrustArmPlane : LIMITS.thrustArm)) {
       add('thrustoff', 'warn', 'The engines push ' + (armShown * 100).toFixed(0) + ' cm ' + (sph ? 'to the side of' : 'off') + ' the centre of mass (' + Math.abs(off.pitch).toFixed(1) + ' kN m pitch, ' + Math.abs(off.yaw).toFixed(1) + ' kN m yaw, ' + Math.abs(off.roll).toFixed(1) + ' roll): the craft will want to turn under power.',
         { label: 'Balance the engines with thrust limiters', apply: (d) => balanceThrust(d, opts) });
     }
@@ -336,7 +336,8 @@
         else if (pl.stall > 70) add('fastStall', 'info', 'It stalls at ' + f0(pl.stall) + ' m/s: take-off and landing will be fast. More wing area (or less mass) lowers it.');
         if (pl.takeoff === null && pl.stall) add('notakeoff', 'warn', 'It never leaves the ground on the runway: the engines are too weak, or it cannot raise its nose.');
         else if (pl.takeoff && pl.takeoff.distance > 1800) add('longrun', 'warn', 'It needs ' + f0(pl.takeoff.distance) + ' m of runway (the KSC runway is about 2,500 m).');
-        if (pl.stability && pl.stability.margin !== null && pl.stability.margin !== undefined && !pl.stability.stable) add('planeUnstable', 'warn', 'It is unstable in pitch in flight: the centre of mass is behind the point where the lift acts (' + f2(Math.abs(pl.stability.margin)) + ' m). Move weight forward, wings back, or add tail surface.');
+        if (pl.stability && pl.stability.margin !== null && pl.stability.margin !== undefined && !pl.stability.stable) add('planeUnstable', 'warn', 'It is unstable in pitch in flight: the centre of mass is behind the point where the lift acts (' + f2(Math.abs(pl.stability.margin)) + ' m). Move weight forward, wings back, or add tail surface.',
+          { label: 'Slide the main wings back', apply: (d) => balancePlane(d, opts) });
         else if (pl.stability && pl.stability.share !== null && pl.stability.share !== undefined && pl.stability.share > 0.35) add('planeSluggish', 'info', 'It is very stable (the centre of mass is far ahead of the lift): it will be hard to pull the nose up.');
         if (pl.wheels === 0) add('nogear', 'info', 'No landing gear: it can only launch as a glider, or from a ramp.');
         else if (pl.gearBack > 0.4) add('gear', 'warn', 'The centre of mass is about ' + f2(pl.gearBack) + ' m behind the rearmost wheel (measured to the wheel parts, so give or take 0.3 m): it will sit on its tail.');
@@ -412,5 +413,70 @@
     return { done: changed > 0, text: 'Set thrust limiters on ' + changed + ' engines.', limiters: x };
   }
 
-  return { autoStage: autoStage, describeStages: describeStages, analyze: analyze, check: check, addFins: addFins, balanceThrust: balanceThrust, LIMITS: LIMITS, isEngine: isEngine, isDecoupler: isDecoupler, isChute: isChute };
+  // ---- optimisers ------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+  const FUELS = ['LiquidFuel', 'Oxidizer'];
+  const tanksOf = (doc) => doc.parts.filter((p) => FUELS.some((r) => p.res[r] && p.res[r][1] > 0));
+
+  /** Delta-v of the craft as it stands (Kerbin gravity, as `analyze`), without the air figures: cheap enough to call in a search. */
+  function dvQuick(doc, opts) {
+    const g = (opts && opts.gravity) || (KERBIN.gm / (KERBIN.radius * KERBIN.radius));
+    const st = Craft.stages(Craft.parseCraft(B.serialize(doc)), { gravity: g });
+    return st.dv;
+  }
+
+  /** Fill every tank with liquid fuel and oxidiser to the brim. */
+  function fillTanks(doc) {
+    let n = 0;
+    for (const p of tanksOf(doc)) for (const r of FUELS) if (p.res[r]) { p.res[r][0] = p.res[r][1]; n++; }
+    return { done: n > 0, text: n ? 'Every tank is full.' : 'No tanks to fill.' };
+  }
+
+  /** Carry only the fuel a target delta-v needs: every tank is filled to the same share (liquid fuel and oxidiser together, so the mixture stays right), the smallest share that still
+   *  gives `target` m/s, found by bisection. Less fuel is less mass and less money, and a lighter rocket has more thrust-to-weight. Returns what it did, including the delta-v at full
+   *  tanks when the target cannot be reached. */
+  function trimFuel(doc, target, opts) {
+    const tanks = tanksOf(doc);
+    if (!tanks.length) return { done: false, text: 'No tanks to trim.' };
+    const full = tanks.map((p) => FUELS.map((r) => (p.res[r] ? p.res[r][1] : 0)));
+    const set = (f) => tanks.forEach((p, i) => FUELS.forEach((r, k) => { if (p.res[r]) p.res[r][0] = full[i][k] * f; }));
+    set(1);
+    const top = dvQuick(doc, opts);
+    if (!(top >= target)) return { done: false, dv: top, text: 'Even with every tank full the stages give ' + Math.round(top) + ' m/s, short of ' + Math.round(target) + ': it needs more fuel or a better engine, not less.' };
+    let lo = 0, hi = 1;
+    for (let k = 0; k < 24; k++) { const mid = (lo + hi) / 2; set(mid); if (dvQuick(doc, opts) >= target) hi = mid; else lo = mid; }
+    set(hi);
+    return { done: true, fraction: hi, dv: dvQuick(doc, opts), text: 'Tanks filled to ' + (hi * 100).toFixed(1) + '% (' + Math.round(dvQuick(doc, opts)) + ' m/s, the target is ' + Math.round(target) + ').' };
+  }
+
+  /** Slide the main wings along the fuselage until the plane is stable in pitch in flight with a margin of about 4% of its length (neutral point behind the centre of mass). Tail surfaces stay
+   *  where they are. A wing further back moves the lift back with it; the weight of the wing moves the centre of mass back too, so it iterates. Returns what it did. */
+  function balancePlane(doc, opts) {
+    opts = opts || {};
+    const fdp = FD().parts;
+    const defs = doc.parts.map((p) => B.def(p.key));
+    const lifting = (i) => { const d = defs[i], fd = d && fdp[d.id.replace(/\./g, '_')]; return !!(fd && fd.lift && fd.lift.length); };
+    const area = (i) => { const b = B.boxOf(doc.parts[i].key); const s = (b && b.s ? b.s : [0, 0, 0]).slice().sort((x, y) => y - x); return s[0] * s[1]; };
+    const roots = doc.parts.map((p, i) => i).filter((i) => i > 0 && lifting(i) && !lifting(doc.parts[i].parent));
+    if (!roots.length) return { done: false, text: 'No wings to move.' };
+    const sum = (i) => B.subtree(doc, i).filter(lifting).reduce((s, j) => s + area(j), 0);
+    const big = Math.max.apply(null, roots.map(sum));
+    const main = roots.filter((i) => sum(i) >= 0.5 * big);
+    const fwd = [0, 0, 1];                                          // the plane's nose (SPH)
+    let moved = 0;
+    for (let k = 0; k < 14; k++) {
+      const an = analyze(doc, opts), st = an.plane && an.plane.stability;
+      if (!st || st.margin === null || st.margin === undefined) return { done: false, text: 'The stability could not be worked out for this plane.' };
+      const want = Math.max(0.3, 0.04 * an.length);
+      if (st.margin >= want && st.margin <= 4 * want) return { done: moved !== 0, moved: moved, margin: st.margin, text: moved === 0 ? 'The wings are already where they should be (' + st.margin.toFixed(2) + ' m of margin).' : 'Wings moved ' + Math.abs(moved).toFixed(2) + ' m ' + (moved < 0 ? 'back' : 'forward') + ': the plane is now stable with ' + st.margin.toFixed(2) + ' m of margin.' };
+      const d = Math.max(-1, Math.min(1, (want - st.margin) * 0.8)) * -1;   // positive margin shortfall: move the wings back (negative along the nose)
+      const step = Math.sign(d) * Math.max(0.05, Math.abs(d));
+      for (const i of main) B.translate(doc, i, B.mul(fwd, step));
+      moved += step;
+      if (Math.abs(moved) > 12) break;
+    }
+    const st = analyze(doc, opts).plane;
+    return { done: moved !== 0, moved: moved, margin: st && st.stability ? st.stability.margin : null, text: 'Wings moved ' + Math.abs(moved).toFixed(2) + ' m; the margin is now ' + (st && st.stability && st.stability.margin !== null ? st.stability.margin.toFixed(2) + ' m' : 'unknown') + '.' };
+  }
+
+  return { fillTanks: fillTanks, trimFuel: trimFuel, balancePlane: balancePlane, dvQuick: dvQuick, autoStage: autoStage, describeStages: describeStages, analyze: analyze, check: check, addFins: addFins, balanceThrust: balanceThrust, LIMITS: LIMITS, isEngine: isEngine, isDecoupler: isDecoupler, isChute: isChute };
 });

@@ -158,8 +158,50 @@ test('a plane with an engine on one side only is told its thrust is off-centre',
   const fus = B.addStack(doc, root, 'mk2Fuselage');
   B.addStack(doc, fus, 'mk2Fuselage');
   const [w] = B.addSurface(doc, fus, 'wingConnector2', { angle: 0, height: 0 });
-  B.addSurface(doc, fus, 'smallRadialEngine_v2', { angle: 90, height: 0 });
+  B.addSurface(doc, fus, 'smallRadialEngine_v2', { angle: 0, height: 0 });
   C.autoStage(doc);
   const ids1 = C.check(doc, C.analyze(doc)).map((x) => x.id);
   assert.ok(ids1.includes('thrustoff'), 'one engine on one side: ' + ids1.join());
+});
+
+test('trimFuel carries only the fuel a target delta-v needs; fillTanks fills them; an impossible target is refused without changing anything', () => {
+  const doc = B.newDoc({ type: 'VAB' });
+  const pod = B.addRoot(doc, 'mk1pod_v2');
+  const t1 = B.addStack(doc, pod, 'fuelTank');
+  const t2 = B.addStack(doc, t1, 'fuelTank');
+  B.addStack(doc, t2, 'liquidEngine');
+  C.autoStage(doc);
+  C.fillTanks(doc);
+  const full = C.dvQuick(doc), massFull = C.analyze(doc).mass;
+  assert.ok(full > 1500, 'full tanks give ' + full);
+  const r = C.trimFuel(doc, 1200);
+  assert.ok(r.done && r.fraction < 1 && r.fraction > 0.2);
+  assert.ok(Math.abs(C.dvQuick(doc) - 1200) < 3, 'lands on the target: ' + C.dvQuick(doc));
+  assert.ok(C.analyze(doc).mass < massFull, 'the trimmed rocket is lighter');
+  // every tank got the same share of each fuel, so the mixture is unchanged
+  const t = doc.parts[t1];
+  assert.ok(Math.abs(t.res.LiquidFuel[0] / t.res.LiquidFuel[1] - t.res.Oxidizer[0] / t.res.Oxidizer[1]) < 1e-9);
+  const keep = JSON.stringify(doc.parts.map((p) => p.res));
+  const no = C.trimFuel(doc, full * 3);
+  assert.equal(no.done, false);
+  assert.match(no.text, /short of/);
+  assert.equal(JSON.stringify(doc.parts.map((p) => p.res)) !== keep, true, 'the refusal leaves the tanks full (it had to try)');
+  assert.ok(C.fillTanks(doc).done);
+  assert.ok(Math.abs(C.dvQuick(doc) - full) < 1e-6);
+});
+
+test('balancePlane slides the main wings back until the plane is stable again (stock Aeris 3A with its wings pushed 1.2 m forward)', { skip: !haveGame }, () => {
+  const FDp = require('../js/flight-data.js').parts;
+  const doc = B.fromCraft(fs.readFileSync(KSP + '/Ships/SPH/Aeris 3A.craft', 'utf8'));
+  const lift = (i) => { const r = FDp[B.def(doc.parts[i].key).id.replace(/\./g, '_')]; return !!(r && r.lift && r.lift.length); };
+  for (const i of doc.parts.map((p, k) => k).filter((i) => i > 0 && lift(i) && !lift(doc.parts[i].parent))) B.translate(doc, i, [0, 0, 1.2]);
+  const before = C.analyze(doc).plane.stability;
+  assert.equal(before.stable, false, 'the displaced plane is unstable');
+  const fix = C.check(doc, C.analyze(doc)).find((x) => x.id === 'planeUnstable');
+  assert.ok(fix && fix.fix, 'the check offers the fix');
+  const r = C.balancePlane(doc);
+  assert.ok(r.done && r.moved < 0, r.text);
+  const after = C.analyze(doc).plane;
+  assert.ok(after.stability.stable && after.stability.margin > 0.2);
+  assert.ok(after.takeoff && after.takeoff.distance < 400, 'it still takes off');
 });

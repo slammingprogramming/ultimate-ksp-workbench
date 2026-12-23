@@ -150,6 +150,11 @@ async function main() {
     await page.waitForSelector('#tab-builder .bld-stages >> text=ignite', { timeout: 10000 });
     assert.match(await page.innerText('#tab-builder'), /stability \(pitch\)\s+stable/i);
     assert.ok(!/null|undefined|NaN/.test(await page.innerText('#tab-builder')), 'builder tab shows no null/undefined/NaN');
+    await page.fill('#tab-builder input[aria-label="Target delta-v"]', '1500');
+    await page.dispatchEvent('#tab-builder input[aria-label="Target delta-v"]', 'change');
+    await page.click('#tab-builder button:has-text("Trim fuel to the target")');
+    await page.waitForSelector('#tab-builder .status.ok:has-text("Tanks filled to")', { timeout: 10000 });
+    assert.match(await page.innerText('#tab-builder .bld-tab'), /Delta-v\s+1,?5\d\d m\/s|Delta-v\s+1,?49\d m\/s/i);
     const [craftDl] = await Promise.all([page.waitForEvent('download'), page.click('#tab-builder button:has-text("Download .craft")')]);
     assert.match(craftDl.suggestedFilename(), /\.craft$/);
     const builtCraft = require("fs").readFileSync(await craftDl.path(), "utf8");
