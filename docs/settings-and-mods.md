@@ -62,6 +62,13 @@ Open the mod's part folders in `GameData`, select the antenna `.cfg` files (or p
 Anything with a `ModuleDataTransmitter` is picked up: power, relay or direct, combinability, mass and cost. Name the
 pack and add it. A part that does not say `antennaCombinable` is treated as non-combinable, as in the game.
 
+**Module Manager patches.** Many mods change parts with patch files (`@PART[name]:FOR[mod] { @MODULE[ModuleDataTransmitter] { @antennaPower *= 4 } }`). Select the patch files
+together with the part files they patch and the app applies them first, in Module Manager's order (no pass, `:FIRST`, `:BEFORE`, `:FOR`, `:AFTER`, `:LAST`, `:FINAL`), with `:HAS`
+filters, `:NEEDS`, node copy, delete and create, value arithmetic and `#$key$` references, then reads the result. It says how many patches changed a part and lists those that did
+nothing. The stock parts are not in the app, so a patch can only change parts you select with it (to see what a mod does to a stock antenna, select that antenna's `.cfg` from
+`GameData/Squad/Parts` too). The same works for the part files of the Missions tab's "mod parts". What is supported is listed at the top of
+[`js/modmanager.js`](../js/modmanager.js); the `/path` selector syntax and `:LAST` ordering between different mods' dependencies are not.
+
 ### Import a planet pack (Kopernicus configs)
 
 Select the pack's body `.cfg` files from `GameData/<pack>/…` (or paste one) and press **Read bodies**. Bodies with a

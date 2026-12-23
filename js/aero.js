@@ -112,7 +112,7 @@
     craft.parts.forEach((p, i) => {
       if (!p.db) return;
       const fd = FD.parts[p.db.id] || {};
-      const e = { i: i, id: p.name, p: p, fd: fd, pos: p.pos, q: p.rot, dry: p.db.mass - (p.db.crew || 0) * KERBAL + p.modMass, res: resMasses(p) };
+      const e = { i: i, id: p.name, p: p, fd: fd, pos: p.pos, q: p.rot, dry: p.db.mass - (p.db.crew || 0) * KERBAL + p.modMass + (p.stored ? p.stored.mass : 0), res: resMasses(p) };
       e.com = add(p.pos, fd.com ? rot(p.rot, fd.com) : [0, 0, 0]);
       e.col = add(p.pos, rot(p.rot, fd.col || fd.com || [0, 0, 0]));
       e.cop = add(p.pos, rot(p.rot, fd.cop || fd.com || [0, 0, 0]));

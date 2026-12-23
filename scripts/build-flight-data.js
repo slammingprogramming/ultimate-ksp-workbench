@@ -157,7 +157,7 @@ for (const f of files) {
     }
     const bl = num(kv(n, 'bodyLiftMultiplier'));
     if (bl !== undefined) rec.bodyLift = bl;
-    let chute = null, rw = null; const alts = [];
+    let chute = null, rw = null, lab = null, cargo = null, inv = null; const alts = [];
     const lifts = [], intakes = [], jets = [], rotors = [], wheels = [], docks = [], servos = [], susp = [], steer = [], brakes = [];
     for (const m of kids(n, 'MODULE')) {
       const mn = kv(m, 'name');
@@ -182,6 +182,16 @@ for (const f of files) {
           if (bool(kv(m, 'ignoreRoll'), false)) l.noRoll = 1;
         }
         lifts.push(l);
+      } else if (mn === 'ModuleCargoPart') {
+        // what the part weighs and costs as an item in somebody's inventory (the file says the stored name only); volume in litres
+        cargo = { mass: num(kv(n, 'mass'), 0), cost: num(kv(n, 'cost'), 0), vol: num(kv(m, 'packedVolume'), 0) };
+      } else if (mn === 'ModuleInventoryPart') {
+        inv = { slots: num(kv(m, 'InventorySlots'), 0), vol: num(kv(m, 'packedVolumeLimit'), 0) };
+      } else if (mn === 'ModuleScienceLab') {
+        lab = Object.assign(lab || {}, { storage: num(kv(m, 'dataStorage'), 0), crews: num(kv(m, 'crewsRequired'), 1), surface: num(kv(m, 'SurfaceBonus'), 0), context: num(kv(m, 'ContextBonus'), 0), home: num(kv(m, 'homeworldMultiplier'), 0),
+          ec: num(kv(kids(m, 'RESOURCE_PROCESS').find((x) => kv(x, 'name') === 'ElectricCharge') || { vals: [] }, 'amount'), 0) });
+      } else if (mn === 'ModuleScienceConverter') {
+        lab = Object.assign(lab || {}, { rate: num(kv(m, 'dataProcessingMultiplier'), 1), scientist: num(kv(m, 'scientistBonus'), 0), time: num(kv(m, 'researchTime'), 0), mult: num(kv(m, 'scienceMultiplier'), 1), cap: num(kv(m, 'scienceCap'), 0), power: num(kv(m, 'powerRequirement'), 0) });
       } else if (mn === 'ModuleAlternator') {
         // charge per second at full output of the engine mode (or rotor) it is tied to; the game scales it by the engine's normalised output (throttle)
         const r = kids(m, 'RESOURCE').find((x) => kv(x, 'name') === 'ElectricCharge');
@@ -261,6 +271,9 @@ for (const f of files) {
     if (intakes.length) rec.intake = intakes;
     if (chute) rec.chute = chute;
     if (rw) rec.rw = rw;
+    if (cargo) rec.cargo = cargo;
+    if (inv) rec.inv = inv;
+    if (lab) rec.lab = lab;
     if (alts.length) rec.alt = alts;
     if (jets.some((j) => j.vel || j.atm || j.flow || j.isp)) rec.eng = jets;
     if (rotors.length) rec.rotor = rotors;

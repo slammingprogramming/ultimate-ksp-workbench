@@ -107,3 +107,7 @@ under the table; they are not yet applied to the contract rewards or the recover
   the body and your progress, so type in the figure from the contract card when you have it.
 * **Hiring Kerbals** shows the price of the next hires from the number on the roster (the game's formula, read from its code); salaries, funds from selling science, and part failures are not modelled.
 * **Records** (altitude, speed, distance, depth) pay in five steps; the milestone card lists the thresholds and rewards and marks the steps your loaded save has passed. Active strategies apply to launches, recoveries and contract money as the game applies them.
+
+## Research lab
+
+The Career tab's **Research lab** card runs the Mobile Processing Lab: data stored in the lab (up to 750 Mits) is processed at `dataProcessingMultiplier (0.5) × scientists × data ÷ 10^7` per second and paid at ×5, where each scientist counts `1 + 0.25 × level`, so the data decays exponentially (a level 3 scientist: about 7 science per day from a full lab, the data's half-life about a year). The lab stops at 500 science held until you transmit or recover it, needs a scientist on board and 5 charge per second. Read from the game's `ModuleScienceConverter` code. The lab's extra bonus on transmitted science (`SurfaceBonus`, `ContextBonus`, `homeworldMultiplier`) is not modelled.

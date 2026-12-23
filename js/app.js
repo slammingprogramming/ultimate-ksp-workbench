@@ -1082,7 +1082,16 @@
         const texts = [impText.value];
         for (const file of Array.from(impFiles.files || [])) texts.push(await file.text());
         parsed = [];
-        for (const t of texts) if (t.trim()) parsed = parsed.concat(Parsers.parseAntennaCfg(t));
+        const MMg = window.KSPModManager, files = texts.filter((t) => t.trim());
+        if (MMg && files.some((t) => MMg.hasPatches(t))) {
+          // Module Manager patch files among the parts: apply them to the parts in the files, then read the result
+          const r = MMg.apply(files);
+          parsed = Parsers.parseAntennaCfg(r.text);
+          showParsed();
+          impOut.append(h('p', { class: 'hint', text: 'Module Manager patches applied: ' + r.applied + ' of ' + r.patches + ' changed a part in these files' + (r.skipped.length ? '; ' + r.skipped.length + ' did nothing (' + r.skipped.slice(0, 3).map((x) => x.patch + ': ' + x.reason).join('; ') + (r.skipped.length > 3 ? '; …' : '') + '). A patch can only change parts you import with it: the stock parts are not in the app.' : '.') }));
+          return;
+        }
+        for (const t of files) parsed = parsed.concat(Parsers.parseAntennaCfg(t));
         showParsed();
       },
     }, 'Read antennas');

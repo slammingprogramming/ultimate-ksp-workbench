@@ -44,7 +44,7 @@
 
     function render() {
       const c = career(), s = c.state;
-      out.replaceChildren(...[stateCard(c, s), financeCard(c, s), facilityCard(c, s), techCard(c, s), milestoneCard(c, s), strategyCard(c, s), hireCard(c, s), scienceCard(c, s), contractCard(c, s), mixCard(c)].filter(Boolean));
+      out.replaceChildren(...[stateCard(c, s), financeCard(c, s), facilityCard(c, s), techCard(c, s), milestoneCard(c, s), strategyCard(c, s), hireCard(c, s), scienceCard(c, s), labCard(c), contractCard(c, s), mixCard(c)].filter(Boolean));
       keepOpen(out, c);
     }
     /** A card the user opened or closed stays that way when the tab redraws after an edit. */
@@ -330,6 +330,27 @@
     }
 
     // ---- contracts from the save ------------------------------------------------------------------------------
+    // ---- the Mobile Processing Lab ------------------------------------------------------------------------------
+    function labCard(c) {
+      const Lab = window.KSPLab, lab = Lab && Lab.part();
+      if (!lab) return null;
+      const L = c.lab || (c.lab = { data: 750, levels: '3', days: 30, held: 0 });
+      const levels = String(L.levels).split(/[ ,;]+/).filter((x) => x !== '').map((x) => parseInt(x, 10)).filter((x) => isFinite(x));
+      const r = Lab.run({ data: L.data, levels: levels, days: L.days, held: L.held });
+      const txt = (v) => (!isFinite(v) ? 'never' : v < 100 ? v.toFixed(1) : Math.round(v).toLocaleString('en-US'));
+      const levelsIn = h('input', { type: 'text', value: String(L.levels), size: 8, 'aria-label': 'Scientist levels in the lab', spellcheck: 'false' });
+      levelsIn.addEventListener('change', () => { L.levels = levelsIn.value; changed(); });
+      return h('details', { class: 'card' },
+        h('summary', { text: 'Research lab: science from stored data' }),
+        h('p', { class: 'hint', text: 'The Mobile Processing Lab holds up to ' + lab.storage + ' Mits of experiment data and turns it into science (×' + lab.mult + ' per unit of data), a fixed share each second: the more scientists, and the higher their level, the faster. It needs ' + lab.power + ' charge per second while it runs (' + lab.ec + ' for the lab\'s own systems), stops when it holds ' + lab.cap + ' science (transmit or bring it home), and does nothing without a scientist. Read from the game\'s converter code (Rate = multiplier × scientists × data ÷ 10^' + lab.time + '; each scientist counts 1 + ' + lab.scientist + ' × level). The lab\'s bonus on transmitted science is not included.' }),
+        h('div', { class: 'row' }, field('Data in the lab (Mits)', num(L.data, (v) => { L.data = v === null ? 750 : Math.max(0, Math.min(lab.storage, v)); changed(); })),
+          field('Scientist levels (e.g. 3 or 5 5)', levelsIn), field('Days to run (6 h)', num(L.days, (v) => { L.days = v === null ? 30 : Math.max(0, v); changed(); })), field('Science already held', num(L.held, (v) => { L.held = v === null ? 0 : Math.max(0, v); changed(); }))),
+        r.ok ? h('div', {},
+          h('p', { text: 'Science made in ' + L.days + ' days: ' + txt(r.science) + (r.capped ? ' (the lab fills up at ' + lab.cap + ': it stops there until you send it)' : '') + '. Data left: ' + txt(r.dataLeft) + ' Mits. At the start it makes ' + txt(r.startPerDay) + ' science per day.' }),
+          h('p', { class: 'hint', text: 'The data halves every ' + txt(r.halfLifeDays) + ' days; the lab holds ' + lab.cap + ' science after ' + txt(r.daysToCap) + ' days. Charge for ' + L.days + ' days: ' + txt(r.ecPerDay * L.days) + ' units, so about ' + txt(r.ecPerDay / Lab.DAY) + ' per second to keep it running.' })) :
+          h('div', { class: 'status bad', text: r.reason }));
+    }
+
     function contractCard(c, s) {
       if (!s.contracts.length) return null;
       const adv = s.contracts.reduce((a, x) => a + x.advance, 0), rew = s.contracts.reduce((a, x) => a + x.reward, 0);

@@ -13,6 +13,9 @@
 })(typeof self !== 'undefined' ? self : this, function (Parsers, CD) {
   'use strict';
 
+  // flight-data.js (loaded after this file in the page) knows what each item weighs when it is carried in an inventory
+  const FDATA = () => { try { return typeof module === 'object' && module.exports ? require('./flight-data.js') : root.KSPFlightData; } catch (e) { return null; } };
+
   const G0 = 9.80665;
   const byId = {};
   for (const p of CD.parts) { byId[p.id] = p; byId[p.id.replace(/\./g, '_')] = p; }
@@ -41,7 +44,7 @@
     return c;
   }
   const KERBAL_MASS = 0.094;   // the game takes the seats' crew mass out of the part mass and adds it back per kerbal on board
-  const partMass = (p) => p.db.mass - (p.db.crew || 0) * KERBAL_MASS + p.modMass;
+  const partMass = (p) => p.db.mass - (p.db.crew || 0) * KERBAL_MASS + p.modMass + (p.stored ? p.stored.mass : 0);
 
   /** Parse a .craft file. Unknown parts are kept (flagged) so the caller can say which were missing. */
   function parseCraft(text) {
@@ -64,9 +67,24 @@
         const t = val(m, 'thrustPercentage');
         if (t !== undefined && /^ModuleEngines/.test(val(m, 'name') || '')) thrust = num(t, 100);
       }
+      // items carried in this part's inventory: STOREDPARTS > STOREDPART (partName, quantity, and the item's own tanks, if any)
+      const fdp = FDATA() && FDATA().parts;
+      let stored = null;
+      for (const m of n.children.filter((c) => c.name === 'MODULE')) {
+        for (const sp of m.children.filter((c) => c.name === 'STOREDPARTS')) {
+          for (const it of sp.children.filter((c) => c.name === 'STOREDPART')) {
+            const nm = val(it, 'partName'), q = Math.max(1, num(val(it, 'quantity'), 1)), info = fdp && fdp[nm] && fdp[nm].cargo;
+            let m1 = info ? info.mass : 0, c1 = info ? info.cost : 0;
+            const inner = it.children.find((c) => c.name === 'PART');
+            if (inner) for (const r of inner.children.filter((c) => c.name === 'RESOURCE')) { const a1 = num(val(r, 'amount'), 0), rd = CD.resources[val(r, 'name')] || {}; m1 += a1 * (rd.density || 0); c1 += a1 * (rd.unit || 0); }
+            stored = stored || { mass: 0, cost: 0, items: [] };
+            stored.mass += m1 * q; stored.cost += c1 * q; stored.items.push({ name: nm, quantity: q, known: !!info });
+          }
+        }
+      }
       const pd = n.children.find((c) => c.name === 'PARTDATA');
       return {
-        pid: val(n, 'persistentId'), uid: cut > 0 ? full.slice(cut + 1) : undefined, tpers: pd ? (val(pd, 'tpersID') !== undefined ? val(pd, 'tpersID') : val(pd, 'tgt')) : undefined, sepI: num(val(n, 'sepI'), -1), resPri: num(val(n, 'resPri'), 0),
+        stored: stored, pid: val(n, 'persistentId'), uid: cut > 0 ? full.slice(cut + 1) : undefined, tpers: pd ? (val(pd, 'tpersID') !== undefined ? val(pd, 'tpersID') : val(pd, 'tgt')) : undefined, sepI: num(val(n, 'sepI'), -1), resPri: num(val(n, 'resPri'), 0),
         name: name, istg: num(val(n, 'istg'), -1), dstg: num(val(n, 'dstg'), -1), res: res, thrust: thrust,
         pos: vec(val(n, 'pos')), rot: vec(val(n, 'rot'), [0, 0, 0, 1]),   // position (m) and rotation (quaternion x, y, z, w) in the craft's own frame
         extra: n.children.filter((c) => c.name === 'MODULE').map((m) => m.vals.reduce((o, v) => { if (!(v[0] in o)) o[v[0]] = v[1]; return o; }, {})),
@@ -129,7 +147,7 @@
     const lines = {};
     for (const p of craft.parts) {
       if (!p.db) continue;
-      const d = dryCost(p.db) + p.modCost;
+      const d = dryCost(p.db) + p.modCost + (p.stored ? p.stored.cost : 0);
       let f = 0, fm = 0;
       for (const k of Object.keys(p.res)) { f += p.res[k][0] * ((CD.resources[k] || {}).unit || 0); fm += p.res[k][0] * ((CD.resources[k] || {}).density || 0); }
       dry += d; fuel += f; cost += d + f; dryM += partMass(p); mass += partMass(p) + fm;
@@ -269,7 +287,7 @@
     let value = 0, mass = 0, parts = 0;
     craft.parts.forEach((p, i) => {
       if (!p.db || !result.alive[i]) return;
-      value += dryCost(p.db) + p.modCost;
+      value += dryCost(p.db) + p.modCost + (p.stored ? p.stored.cost : 0);
       mass += partMass(p);
       parts++;
       for (const k of Object.keys(result.amount[i])) value += result.amount[i][k] * ((CD.resources[k] || {}).unit || 0);

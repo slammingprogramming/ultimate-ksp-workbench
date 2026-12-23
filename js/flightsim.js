@@ -74,7 +74,7 @@
         if (h > 0.05 && h < Hm && rad < 0.95 * radiusAt(h)) inside[j].push(f);
       });
     });
-    const massOf = (i) => { let m = P[i].db.mass - (P[i].db.crew || 0) * 0.094 + modM(i); for (const k of Object.keys(amt[i])) m += amt[i][k] * dens(k); return m; };
+    const massOf = (i) => { let m = P[i].db.mass - (P[i].db.crew || 0) * 0.094 + modM(i) + (P[i].stored ? P[i].stored.mass : 0); for (const k of Object.keys(amt[i])) m += amt[i][k] * dens(k); return m; };
     const stageNums = noStaging ? [] : [...new Set(P.filter((p, i) => alive[i]).map((p) => p.istg).filter((s) => s >= 0))].sort((a, b) => b - a);
     const lit = new Set(), starved = new Set();
     // an engine in no stage burns from the start (and with staging off every engine does)

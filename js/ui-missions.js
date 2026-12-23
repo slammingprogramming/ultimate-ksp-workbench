@@ -145,7 +145,11 @@
       partFile.addEventListener('change', async () => {
         const dens = {}; Object.keys(CD.resources).forEach((k) => { dens[k] = CD.resources[k]; });
         let n = 0;
-        for (const f of Array.from(partFile.files || [])) { try { const got = Parsers.parsePartCfg(await f.text(), dens); Object.assign(knownParts(), got); n += Craft.addParts(got); } catch (e) { /* unreadable file: skipped */ } }
+        const texts = [];
+        for (const f of Array.from(partFile.files || [])) { try { texts.push(await f.text()); } catch (e) { /* unreadable file: skipped */ } }
+        // Module Manager patches among the files change the parts in the other files before they are read
+        const MMg = window.KSPModManager, patched = MMg && texts.some((t) => MMg.hasPatches(t)) ? [MMg.apply(texts).text] : texts;
+        for (const t of patched) { try { const got = Parsers.parsePartCfg(t, dens); Object.assign(knownParts(), got); n += Craft.addParts(got); } catch (e) { /* unreadable file: skipped */ } }
         status.className = n ? 'status ok' : 'status bad';
         status.textContent = n ? n + ' mod parts read. Import the rockets that use them (again, if they were listed as missing parts).' : 'No tanks, engines or other parts with a price and a mass found in those files.';
         partFile.value = ''; changed();
