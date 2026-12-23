@@ -1,6 +1,6 @@
 {
   "name": "ultimate-ksp-workbench",
-  "version": "1.7.0",
+  "version": "1.8.0",
   "description": "Ultimate KSP Workbench: a static web app for Kerbal Space Program 1.12.5 that plans CommNet relays, missions, careers, landings, flights, rovers, energy and heat, and builds craft files.",
   "private": true,
   "author": "slammingprogramming",

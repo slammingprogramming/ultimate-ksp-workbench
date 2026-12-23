@@ -4,6 +4,10 @@ All notable changes to Ultimate KSP Workbench (called KSP CommNet Workbench up t
 
 ## [Unreleased]
 
+## [1.8.0] - 2026-12-23
+
+The project is now called **Ultimate KSP Workbench** (it was KSP CommNet Workbench). The GitHub Pages address changed to `https://slammingprogramming.github.io/ultimate-ksp-workbench/`; saved settings and old share links keep working. Releases and the Pages site are now published from version tags only.
+
 ### Added (RCS lever arms, lab bonuses)
 - **RCS thruster layout** (Maneuvers tab turning card, `Handling.handling().rcs.layout`): where every thruster sits and points (read from the part model files by a new reader of the game's `.mu` format, `scripts/mu.js`: it consumes the stock version 4 and 5 models to the last byte, except the particle-flame ones), the torque it makes about the centre of mass, the capacity per axis in each sense, the turning acceleration and turn times with RCS, the net push left over when the helping thrusters fire (thrusters on one side make the craft drift), and the push and residual torque per translation axis. Part variants respected (RCS block horns).
 - **Research lab: what a result is worth** (Career tab): the lab's own value of a result with the surface, same-body and home-world factors from the game (`UpdatePageLabValue`), the data it stores and the science it pays; transmitting gets no lab bonus (its bonus is the signal-strength one).
