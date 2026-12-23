@@ -6,6 +6,10 @@
 handled privately over SimpleX, after a short verification step that links you to your GitHub identity. The
 verification means the maintainer can credit you properly, and you only ever have to do it once.
 
+**Prefer to stay on GitHub?** You can instead use GitHub's private vulnerability reporting: open the repository's
+**Security** tab and choose **Report a vulnerability**. Only the maintainer sees it. The SimpleX route below stays
+available and is the one to use if you would rather not use a GitHub report.
+
 1. **Open a content-free issue.** Use the *Security contact request* form
    ([new issue](../../issues/new?template=security_contact.yml)). It must say *only* that you have a security matter.
    No details, no sample files, no exploit.
