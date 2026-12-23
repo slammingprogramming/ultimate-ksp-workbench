@@ -54,3 +54,11 @@ parachutes, not a burn). The Mun and Minmus rows agree with the community's delt
 
 Low-thrust and long burns are impulsive; a series of passes assumes the same β each time; a gravity assist is a single hyperbola. A flyby followed by a capture (a "Oberth" burn at the
 periapsis) is not planned: use the Launch windows tab for the transfer and this tab for the pass.
+
+## What the autopilot (SAS) limits
+
+Read from `VesselSAS`: in its locked (hold) mode the pitch controller's gains are 15000 / 0 / 2000 against an output clamp of 1500 (roll 9000 / 0 / 600 ...), and the controller tunes its own scalars between 0.5 and 10 while you fly. A gain that large against that clamp means any error beyond a fraction of a degree asks for full control, so the autopilot is torque-limited like the reaction wheels, not rate-limited: there is no separate turn-rate cap in the code. The turn times above (full torque to speed up, full torque to slow down) are therefore the right order of magnitude for a SAS-held turn. How smoothly it settles near the target comes from the PID and the tuning, which are not simulated.
+
+## Science storage on a craft
+
+The *Science storage on a craft* card lists every part that keeps experiment data with its rules from the part file: entries held (0 is unlimited, as for command pods), whether the same subject is accepted twice, whether a kerbal has to be outside within reach, and whether data may be moved to or from other parts in flight (the game needs the source to allow moving out and the destination to allow moving in). Stock pods and cabins do not move data in flight; probe cores and the Science Box do; the Mobile Processing Lab takes data through its own storage (750 Mits) when you send results to it.

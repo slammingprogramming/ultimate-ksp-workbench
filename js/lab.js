@@ -62,5 +62,29 @@
     return { data: v, science: v * lab.mult, factors: factors, fits: v > 0 ? Math.floor(lab.storage / v) : Infinity };
   }
 
-  return { part: part, scientists: scientists, decay: decay, run: run, labValue: labValue, DAY: DAY };
+  // ---- where science data can be kept and moved (ModuleScienceContainer, read with tools/ildump; numbers in flight-data `sci`) ------------------------------------------------------
+  const norm = (id) => String(id || '').replace(/\./g, '_');
+  /** The places on a parsed craft that hold science data: { i, id, name, cap (entries, 0 = unlimited), repeats, eva, range, tin, tout, lab (stored Mits it takes, or 0) }. */
+  function containers(craft) {
+    const out = [];
+    craft.parts.forEach((p, i) => {
+      const rec = p.db && FD.parts[norm(p.db.id)];
+      if (!rec || !rec.sci) return;
+      out.push({ i: i, id: p.db.id, name: p.db.title || p.db.id, cap: rec.sci.cap, repeats: !!rec.sci.rep, eva: !!rec.sci.eva, range: rec.sci.range, tin: !!rec.sci.tin, tout: !!rec.sci.tout, lab: rec.lab ? rec.lab.storage : 0 });
+    });
+    return out;
+  }
+  /** Can the data of one container be moved to another while the craft is in one piece? The game needs the source to allow transfers out and the destination to allow transfers in
+   *  (canTransferInVessel / canBeTransferredToInVessel), room for the entries (capacity 0 is unlimited) and no subject the destination already holds unless it allows repeats.
+   *  held: the subjects the destination already has; moving: the subjects being moved. Returns { ok, reasons }. */
+  function canMove(from, to, held, moving) {
+    const why = [];
+    if (!from.tout) why.push(from.name + ' does not allow its data to be moved to another part (crew can still carry it on a spacewalk: it must be within ' + from.range + ' m)');
+    if (!to.tin) why.push(to.name + ' does not take data moved from another part in flight');
+    if (to.cap > 0 && (held || []).length + (moving || []).length > to.cap) why.push(to.name + ' holds only ' + to.cap + ' entries');
+    if (!to.repeats && (moving || []).some((m) => (held || []).indexOf(m) >= 0)) why.push(to.name + ' already holds one of these subjects and does not accept repeats');
+    return { ok: why.length === 0, reasons: why };
+  }
+
+  return { containers: containers, canMove: canMove, part: part, scientists: scientists, decay: decay, run: run, labValue: labValue, DAY: DAY };
 });

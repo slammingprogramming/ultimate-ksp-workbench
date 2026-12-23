@@ -38,3 +38,18 @@ test('lab value of a result: surface, context and home-world factors, rounded (E
   assert.equal(Lab.labValue(7, {}).science, 7 * lab.mult);
   assert.equal(Lab.labValue(10, {}).fits, Math.floor(lab.storage / 10));
 });
+
+test('science containers: pods hold any number but do not move data in flight, probe cores and science boxes do, and repeats and capacity are enforced', () => {
+  const Craft = require('../js/craft.js');
+  const craft = Craft.parseCraft('ship = T\nversion = 1.12.5\ntype = VAB\nPART\n{\n\tpart = mk1pod.v2_100\n\tpos = 0,0,0\n\trot = 0,0,0,1\n\tistg = 0\n}\nPART\n{\n\tpart = ScienceBox_101\n\tpos = 0,1,0\n\trot = 0,0,0,1\n\tistg = 0\n}\nPART\n{\n\tpart = probeCoreSphere.v2_102\n\tpos = 0,2,0\n\trot = 0,0,0,1\n\tistg = 0\n}\n');
+  const list = Lab.containers(craft);
+  assert.ok(list.length >= 2);
+  const pod = list.find((c) => /pod/i.test(c.name) || c.id.indexOf('mk1pod') === 0), box = list.find((c) => /ScienceBox/i.test(c.id) || /Science Box/i.test(c.name));
+  assert.equal(pod.cap, 0);
+  assert.equal(pod.tout, false);
+  assert.ok(box.tin && box.tout);
+  assert.equal(Lab.canMove(pod, box, [], ['a']).ok, false);
+  assert.equal(Lab.canMove(box, box, [], ['a']).ok, true);
+  assert.equal(Lab.canMove(box, box, ['a'], ['a']).ok, false, 'no repeats in a science box');
+  assert.equal(Lab.canMove(Object.assign({}, box, { cap: 2 }), Object.assign({}, box, { cap: 2 }), ['x', 'y'], ['z']).ok, false);
+});

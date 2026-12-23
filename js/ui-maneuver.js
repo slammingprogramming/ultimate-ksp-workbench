@@ -8,6 +8,7 @@
   const Man = window.KSPManeuver;
   const Hand = window.KSPHandling;
   const Craft = window.KSPCraft;
+  const Lab = window.KSPLab;
   const h = App.h;
   const km = (m) => (m / 1000).toFixed(m / 1000 < 100 ? 1 : 0) + ' km';
   const ms = (v) => (Math.abs(v) < 10 ? v.toFixed(1) : Math.round(v).toLocaleString('en-US')) + ' m/s';
@@ -89,6 +90,24 @@
         h('button', { class: 'btn', type: 'button', onclick: () => file.click() }, 'Import .craft…'), file] };
     }
 
+    /** Where a craft can keep science data and what the game lets you move between the parts. */
+    function storageCard(s) {
+      const bb = s.store || (s.store = { craft: null }), pick = craftPicker(bb), entry = pick.entry;
+      const head = [h('h2', { text: 'Science storage on a craft' }),
+        h('p', { class: 'hint', text: 'Every part that can keep experiment data, with its rules from the part file: how many entries it holds (0 = no limit), whether it takes the same subject twice, whether kerbals must be outside within reach to move data, and whether data can be moved to or from other parts in flight. The Mobile Processing Lab also holds data to process (its storage in Mits).' }),
+        h('div', { class: 'row' }, pick.controls)];
+      if (!entry) return h('div', { class: 'card' }, head);
+      let list;
+      try { list = Lab.containers(Craft.parseCraft(entry.text)); } catch (e) { return h('div', { class: 'card' }, head, h('div', { class: 'status bad', text: 'Could not read the craft: ' + e.message })); }
+      if (!list.length) return h('div', { class: 'card' }, head, h('p', { text: 'No part of this craft keeps science data.' }));
+      const yn = (b) => (b ? 'yes' : 'no');
+      const moves = [];
+      for (const a of list) for (const b2 of list) if (a !== b2 && a.tout && b2.tin) moves.push(a.name + ' \u2192 ' + b2.name);
+      return h('div', { class: 'card' }, head,
+        table(['Part', 'Entries', 'Repeats', 'Needs EVA', 'Reach m', 'Moves out', 'Takes moves in', 'Lab storage Mit'], list.map((c) => ({ cells: [c.name, c.cap || 'no limit', yn(c.repeats), yn(c.eva), String(c.range), yn(c.tout), yn(c.tin), c.lab ? String(c.lab) : '\u2013'] }))),
+        h('p', { text: moves.length ? 'Data can be moved in flight: ' + Array.from(new Set(moves)).slice(0, 8).join('; ') + '.' : 'No part allows data to be moved to another in flight: a crew member has to carry it on a spacewalk, or you send it from the experiment to the lab.' }));
+    }
+
     function burnCard(s) {
       const bb = s.burn, pick = craftPicker(bb), entry = pick.entry;
       const head = [h('h2', { text: 'When to start a burn' }),
@@ -160,7 +179,7 @@
 
     function render() {
       const s = S();
-      out.replaceChildren(assistCard(s), airCard(s), burnCard(s), turnCard(s), mapCard(s));
+      out.replaceChildren(assistCard(s), airCard(s), burnCard(s), storageCard(s), turnCard(s), mapCard(s));
     }
     render();
     return { update: render };
