@@ -22,6 +22,7 @@ career saves.
 | [Rover routes](rover.md) | plan travel over land on a body: where a rover can go for a slope limit, the fastest, safest and shortest routes, time and climb |
 | [Reentry and plasma blackout](reentry.md) | find when and where a landing loses signal, and how fast you can come in without losing it |
 | [Launch windows and manoeuvres](launch-windows.md) | find when to leave for another planet or moon and put the burn on a vessel |
+| [Builder](builder.md) | build a rocket or plane from the stock parts, see its mass, delta-v, stability and drag problems live, fix them, export a `.craft` |
 | [Maneuvers](maneuvers.md) | gravity assists, aerobraking and orbit lifetime, when to start a burn, the delta-v table of the system |
 | [Career](career.md) | plan money, science and reputation over time, facility upgrades and the tech tree from your save |
 | [Missions](missions.md) | import rockets, build a route, and check delta-v, facilities, research and cost |

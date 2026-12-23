@@ -54,7 +54,7 @@ async function main() {
     await page.goto(base);
     await page.waitForSelector('#tabs button');
     const tabs = await page.$$eval('#tabs button', (bs) => bs.map((b) => b.id));
-    assert.deepEqual(tabs, ['tabbtn-chain', 'tabbtn-finder', 'tabbtn-reach', 'tabbtn-scenario', 'tabbtn-tracker', 'tabbtn-planner', 'tabbtn-netplan', 'tabbtn-energy', 'tabbtn-network', 'tabbtn-reentry', 'tabbtn-transfer', 'tabbtn-rendezvous', 'tabbtn-heat', 'tabbtn-maneuver', 'tabbtn-career', 'tabbtn-missions', 'tabbtn-missionfile', 'tabbtn-landing', 'tabbtn-flight', 'tabbtn-rover', 'tabbtn-optimize', 'tabbtn-resources', 'tabbtn-antennas', 'tabbtn-help']);
+    assert.deepEqual(tabs, ['tabbtn-chain', 'tabbtn-finder', 'tabbtn-reach', 'tabbtn-scenario', 'tabbtn-tracker', 'tabbtn-planner', 'tabbtn-netplan', 'tabbtn-energy', 'tabbtn-network', 'tabbtn-reentry', 'tabbtn-transfer', 'tabbtn-rendezvous', 'tabbtn-heat', 'tabbtn-maneuver', 'tabbtn-career', 'tabbtn-missions', 'tabbtn-missionfile', 'tabbtn-landing', 'tabbtn-flight', 'tabbtn-rover', 'tabbtn-optimize', 'tabbtn-resources', 'tabbtn-builder', 'tabbtn-antennas', 'tabbtn-help']);
     for (const id of tabs) {
       await page.click('#' + id);
       const panel = '#tab-' + id.replace('tabbtn-', '');
@@ -135,6 +135,26 @@ async function main() {
     await page.waitForSelector('#tab-maneuver >> text=When to start a burn', { timeout: 10000 });
     assert.ok(!/null|undefined|NaN/.test(await page.innerText('#tab-maneuver')), 'maneuvers tab shows no null/undefined/NaN');
     step('maneuvers');
+
+    await page.click('#tabbtn-builder');
+    const addPart = async (cat, title, action) => {
+      await page.click('#tab-builder .bld-cats button:has-text("' + cat + '")');
+      await page.click('#tab-builder .bld-part:has-text("' + title + '")');
+      await page.click('#tab-builder button:has-text("' + action + '")');
+    };
+    await addPart('Pods', 'Mk1 Command Pod', 'Start with this part');
+    await addPart('Decouplers', 'TD-12 Decoupler', 'Add');
+    await addPart('Tanks', 'FL-T400 Fuel Tank', 'Add');
+    await addPart('Engines', 'LV-T30', 'Add');
+    await page.waitForSelector('#tab-builder .bld-tab >> text=Delta-v', { timeout: 10000 });
+    await page.waitForSelector('#tab-builder .bld-stages >> text=ignite', { timeout: 10000 });
+    assert.match(await page.innerText('#tab-builder'), /stability \(pitch\)\s+stable/i);
+    assert.ok(!/null|undefined|NaN/.test(await page.innerText('#tab-builder')), 'builder tab shows no null/undefined/NaN');
+    const [craftDl] = await Promise.all([page.waitForEvent('download'), page.click('#tab-builder button:has-text("Download .craft")')]);
+    assert.match(craftDl.suggestedFilename(), /\.craft$/);
+    const builtCraft = require("fs").readFileSync(await craftDl.path(), "utf8");
+    assert.match(builtCraft, /^ship = /m); assert.match(builtCraft, /part = liquidEngine/); assert.match(builtCraft, /attN = bottom,/);
+    step('builder');
 
     await page.click('#tabbtn-missionfile');
     await page.setInputFiles('#tab-missionfile input[aria-label="Mission files"]', require('path').join(__dirname, '..', 'fixtures', 'mini.mission'));

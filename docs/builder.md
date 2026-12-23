@@ -1,0 +1,52 @@
+# Builder: the VAB and the SPH
+
+The Builder tab lets you put a rocket or a plane together from the stock parts (the base game, Making History and Breaking Ground), look at what the craft will do before you fly it, and download a `.craft` file for the game's own `Ships/VAB` or `Ships/SPH` folder. You can also open a craft you already have, change it and save it again.
+
+It is a planning tool. It does not replace the game's editor: the parts are drawn as plain boxes (the sizes of the game's drag cubes), there are no models, textures or part tweakables beyond the ones listed below, and the file it writes has been checked against the game's own crafts, not loaded in the game itself (see [what is and is not checked](#what-is-checked)).
+
+## Building
+
+1. Choose **VAB (rocket)** or **SPH (plane)**. The two differ in which way the craft faces: a rocket points along +Y, a plane along +Z.
+2. Pick a category (or search) and choose a part. The first part is the root: a pod or probe core for a rocket, a cockpit for a plane. Everything else hangs from it.
+3. Select the part to attach to (click it in the picture or in the parts list). Its **free attach nodes** are drawn as green dots. Then press **Add**:
+   - **On a stack node**: the part joins the selected part's node, the way parts snap end to end. You can choose which node on each side, roll it, and make 2 to 8 copies spaced round the axis (for boosters, fins or landing legs).
+   - **On the surface**: the part sits on the side (or the top or bottom face) of the selected part, at an angle round it and a height along it, with copies spaced evenly.
+4. In a plane, tick **Mirror it to the other side** to build wings, tail surfaces and gear in left-right pairs. The mirror copy is a true reflection (the game's `Mirror` symmetry), not a rotation.
+5. Select a part to change it: remove it (with what hangs on it), roll or spin it, mirror it, set the tank contents with the sliders, set an engine's thrust limiter, or set its stage by hand.
+
+The picture has side, front and top views. Drag to pan, use the wheel to zoom. Three markers can be switched on: the **centre of mass** (yellow circle), the **centre of lift** (blue square, where the air forces act for a small change of angle) and the **centre of thrust** (red triangle).
+
+## What it shows while you build
+
+- Mass (dry and full), price, number of parts, crew.
+- Delta-v per stage and in total (in vacuum and at sea level), thrust-to-weight, burn times. These are the same numbers as the Missions tab gives for an imported craft.
+- **Stability**: in pitch and in yaw, how far the centre of lift is behind the centre of mass. A rocket whose centre of lift is ahead of its centre of mass tumbles in the air.
+- **Sideways drag**: at the speed and altitude you set, the turning moment the drag makes when more of the craft is on one side. The line reads which way the nose will be turned. (A drag difference between left and right does not push the craft sideways; it turns it, which is why it shows as a moment.)
+- **Thrust line**: how far the engines' thrust passes from the centre of mass, and the pitch, yaw and roll moments that makes.
+- For planes: stall speed, top speed, take-off run on the KSC runway, glide ratio, pitch stability in flight, and where the wheels stand relative to the centre of mass.
+
+## What it can fix
+
+Each problem the checks find comes with a plain sentence and, where there is an automatic fix, a button:
+
+| Problem | Fix offered |
+|---|---|
+| Engines or decouplers not staged, stages in the wrong order | **Stage it**: works out the stages the way the game's editor would: engines when nothing is left below them, side boosters and decouplers outermost first, fairings and clamps and parachutes in their places. Reproduces the staging of the game's Kerbal X and Orbiter One. Tick *keep staging up to date* to have it redone after every change. |
+| Engines pushing off the centre of mass | **Balance with thrust limiters**: searches thrust percentages (20–100 %) so the thrust line passes through the centre of mass. |
+| Centre of lift ahead of the centre of mass | **Add tail fins**: puts rings of fins on the lowest round tank, adding copies until the pitch margin is positive. |
+| Drag turning the craft | Reported, with the direction. Put the same on the other side, or mirror the part. |
+| Plane that sits on its tail or noses over | Reported, with the distance. |
+| No command part, engines with no propellant, TWR below 1 at launch, plane that cannot take off | Reported. |
+
+## Opening crafts from the game
+
+**Open .craft** reads crafts saved by KSP 1.10 and later without loss (every part, node, module and field it does not understand is kept and written back). Older crafts are read too; parts the game has retired (`zDeprecated`: for example the old Mainsail, the old Octo probe core) are in the catalogue, marked, and noted in the checks. A part that is in no catalogue (a mod part) is kept as it is, and listed as a warning.
+
+## What is checked
+
+- **The part data** (price, mass, attach nodes, tank contents, modules) comes from the game's own part configs, read by `scripts/build-parts-data.js` into `js/parts-data.js` (numbers only).
+- **Placement** reproduces the position and rotation the game writes: tested on 465 stack joints in the game's shipped crafts (463 match; the other two have a deliberate offset). Radial attachments sit at the part's drag-cube radius, which for tapered parts is an approximation (median error 2 cm on the stock crafts).
+- **The file**: every craft in the game's saves that was written by 1.10 or later is read, written out again, and read back with identical structure (test suite). The part-line key order, the `attN` format and the stage fields follow the game's writer, which was read from its code.
+- **Not checked**: the file has not been loaded in KSP itself. If the game complains about a craft this tool wrote, that is a bug in the tool: please report it with the craft and the line the game's log names.
+
+Known limits: `modCost`, `modMass` and the variant extras are written as zero (the game recalculates them on load), part tweakables other than tank contents, the thrust limiter and the stage are not editable, there are no action groups, and cargo and inventory contents are not edited here.
