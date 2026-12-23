@@ -151,12 +151,12 @@ async function main() {
     await page.waitForSelector('#tab-builder .bld-stages >> text=ignite', { timeout: 10000 });
     assert.match(await page.innerText('#tab-builder'), /stability \(pitch\)\s+stable/i);
     assert.ok(!/null|undefined|NaN/.test(await page.innerText('#tab-builder')), 'builder tab shows no null/undefined/NaN');
-    // undo takes the last part away again and redo brings it back
-    const partsBefore = (await page.innerText('#tab-builder summary:has-text("Parts list")')).match(/\((\d+)\)/)[1];
+    // undo takes the last part away again and redo brings it back (selectors only: the page's CSP blocks string evaluation)
+    const partsBefore = Number((await page.innerText('#tab-builder summary:has-text("Parts list")')).match(/\((\d+)\)/)[1]);
     await page.click('#tab-builder button:has-text("Undo")');
-    await page.waitForFunction((n) => { const m = document.querySelector('#tab-builder details.card summary')?.textContent.match(/\((\d+)\)/); return m && Number(m[1]) === n - 1; }, Number(partsBefore), { timeout: 10000 });
+    await page.waitForSelector('#tab-builder summary:has-text("Parts list (' + (partsBefore - 1) + ')")', { timeout: 10000 });
     await page.click('#tab-builder button:has-text("Redo")');
-    await page.waitForFunction((n) => { const m = document.querySelector('#tab-builder details.card summary')?.textContent.match(/\((\d+)\)/); return m && Number(m[1]) === n; }, Number(partsBefore), { timeout: 10000 });
+    await page.waitForSelector('#tab-builder summary:has-text("Parts list (' + partsBefore + ')")', { timeout: 10000 });
     await page.fill('#tab-builder input[aria-label="Target delta-v"]', '1500');
     await page.dispatchEvent('#tab-builder input[aria-label="Target delta-v"]', 'change');
     await page.click('#tab-builder button:has-text("Trim fuel to the target")');
