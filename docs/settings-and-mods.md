@@ -67,7 +67,7 @@ together with the part files they patch and the app applies them first, in Modul
 filters, `:NEEDS`, node copy, delete and create, value arithmetic and `#$key$` references, then reads the result. It says how many patches changed a part and lists those that did
 nothing. The stock parts are not in the app, so a patch can only change parts you select with it (to see what a mod does to a stock antenna, select that antenna's `.cfg` from
 `GameData/Squad/Parts` too). The same works for the part files of the Missions tab's "mod parts". What is supported is listed at the top of
-[`js/modmanager.js`](../js/modmanager.js); the `/path` selector syntax and `:LAST` ordering between different mods' dependencies are not.
+[`js/modmanager.js`](../js/modmanager.js); path selectors (`@PART[x]/MODULE[y] { ... }` and `@MODULE[x]/key = v`) are; every `:LAST[mod]` pass runs after the `:FOR`/`:BEFORE`/`:AFTER` passes, mods in alphabetical order, which is how the Module Manager documentation describes it (its code is not in the game install, so this is not checked against it).
 
 ### Import a planet pack (Kopernicus configs)
 

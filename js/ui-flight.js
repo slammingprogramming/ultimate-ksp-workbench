@@ -367,6 +367,14 @@
               h('tbody', {}, op.events.map((e) => h('tr', {}, [e.what, km(e.alt), f1(e.speed), f1(e.t)].map((x) => h('td', { text: x }))))))),
               h('p', { class: op.touchdown > 10 ? 'status bad' : '', text: 'Touchdown at ' + f1(op.touchdown) + ' m/s after ' + f0(op.time) + ' s; the worst load while a chute opens is ' + f1(op.openG) + ' g (the pod and the kerbals take it, parts that hang on the craft may not). ' + (op.touchdown > 10 ? 'Too fast for a soft landing: more or larger chutes, or open higher.' : '') })] : h('p', { class: 'status bad', text: op.reason })));
 
+          // heat on the canopy at the first opening: the game calls a deployment safe, risky or unsafe from the shock temperature at that moment
+          const first = op.ok ? op.events.find((e) => /semi-deployed/.test(e.what)) : null;
+          const hv = first ? { alt: first.alt, speed: first.speed } : { alt: cd.alt, speed: cd.speed };
+          const ch = Sim.chuteHeat(craft, body, hv);
+          if (ch.ok) parts.push(h('div', { class: 'card' }, h('h3', {}, 'Heat on the parachutes when they open'),
+            h('p', { class: 'hint' }, 'From the game\u2019s ModuleParachute: the canopy is "safe" while the shock temperature stays under 95% of its limit; above that it is "risky" if it would stay under the limit for the next 0.35 s, else "unsafe" (it can burn through). The speeds are the fastest allowed at the height of the first opening (' + km(hv.alt) + ', ' + f0(hv.speed) + ' m/s here). Not modelled: heat the canopy already holds, shielding by other parts.'),
+            h('div', { class: 'scroll' }, h('table', {}, h('thead', {}, h('tr', {}, ['Chute', 'Verdict', 'Shock temperature K', 'Limit K', 'Safe up to m/s', 'Risky up to m/s', 'Safe at the game\u2019s reference (1.05 kg/m3) m/s'].map((t, k) => h('th', { class: k ? 'num' : '', text: t })))),
+              h('tbody', {}, ch.rows.map((r) => h('tr', {}, [r.id + (r.count > 1 ? ' x' + r.count : ''), r.status, f0(r.shockTemp), f0(r.limit), r.safeSpeed === null ? '–' : f0(r.safeSpeed), r.riskySpeed === null ? '–' : f0(r.riskySpeed), f0(r.refSpeed)].map((x, k) => h('td', { class: k > 1 ? 'num' : '', text: x }))))))))); 
         }
       }
 

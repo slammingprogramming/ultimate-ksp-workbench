@@ -1001,6 +1001,12 @@
     return { events: events, touchdown: v, time: t, peakG: peakG, openG: openG, samples: samples, mass: m, chutes: chutes.length, unfinished: true };
   }
 
+  /** The area (m2) the game uses for a parachute's heating: its deployed drag cube along the fall direction, times the drag multipliers (ModuleParachute.GetArea). */
+  function chuteArea(e) {
+    const q = cubeDrag(e.chuteCubes.full, [0, -1, 0], 0, 0);
+    return q.areaDrag * P.cubeMult * P.dragMult;
+  }
+
   /** Climb rate (m/s) and flight-path angle (degrees) at full throttle from the level-flight figures (the excess thrust over weight). */
   function climb(lv) {
     if (!lv || !lv.ok) return null;
@@ -1175,5 +1181,5 @@
     return { rows: rows, bestRange: best((r) => r.range && r.range.perUnit, 1), bestEndurance: best((r) => r.endurance && r.endurance.flow, -1), fastest: best((r) => r.vmax, 1) };
   }
 
-  return { stability: stability, speeds: speeds, cruiseAltitudes: cruiseAltitudes, dynamics: dynamics, eigen: eigen, turn: turn, rotorControl: rotorControl, chuteSpeed: chuteSpeed, chuteDescent: chuteDescent, inertia: inertia, authority: authority, lateral: lateral, rotorLevel: rotorLevel, rotorEnvelope: rotorEnvelope, rotorRun: rotorRun, capOf: capOf, ready: ready, hover: hover, level: level, climb: climb, envelope: envelope, cruise: cruise, takeoff: takeoff, bestTakeoff: bestTakeoff, bladePitch: bladePitch, moment: moment, G0: G0, curve: curve, env: env, build: build, aero: aero, thrust: thrust, rotorThrust: rotorThrust, pitchSigns: pitchSigns, orientation: orientation, massProps: massProps, rot: rot, dot: dot, add: add, sub: sub, mul: mul, cross: cross, unit: unit, OXYGEN: OXYGEN };
+  return { chuteArea: chuteArea, stability: stability, speeds: speeds, cruiseAltitudes: cruiseAltitudes, dynamics: dynamics, eigen: eigen, turn: turn, rotorControl: rotorControl, chuteSpeed: chuteSpeed, chuteDescent: chuteDescent, inertia: inertia, authority: authority, lateral: lateral, rotorLevel: rotorLevel, rotorEnvelope: rotorEnvelope, rotorRun: rotorRun, capOf: capOf, ready: ready, hover: hover, level: level, climb: climb, envelope: envelope, cruise: cruise, takeoff: takeoff, bestTakeoff: bestTakeoff, bladePitch: bladePitch, moment: moment, G0: G0, curve: curve, env: env, build: build, aero: aero, thrust: thrust, rotorThrust: rotorThrust, pitchSigns: pitchSigns, orientation: orientation, massProps: massProps, rot: rot, dot: dot, add: add, sub: sub, mul: mul, cross: cross, unit: unit, OXYGEN: OXYGEN };
 });

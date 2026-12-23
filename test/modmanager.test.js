@@ -173,3 +173,19 @@ test('JNSQ-style patch (bare @PART:HAS, wildcard module names, ,* indexes, UPGRA
   const one = out([parts, '@PART[a]\n{\n@MODULE[ModuleDataTransmitter]\n{\n@antennaPower = 1\n}\n}']);
   assert.deepEqual(part(one, 'a').children.filter((c) => c.name === 'MODULE').map((m) => val(m, 'antennaPower')), ['1', '10']);
 });
+
+test('path selectors: @PART[x]/MODULE[y] nests, value paths reach into children, passes at the end of the path still order the patch', () => {
+  const MM = require('../js/modmanager.js');
+  const part = 'PART\n{\n name = t1\n mass = 1\n MODULE\n {\n  name = ModuleEngines\n  maxThrust = 100\n  PROPELLANT\n  {\n   name = LiquidFuel\n   ratio = 0.9\n  }\n }\n MODULE\n {\n  name = ModuleOther\n  maxThrust = 7\n }\n}\n';
+  const r = MM.apply([part, '@PART[t1]/MODULE[ModuleEngines] { @maxThrust *= 2 }'], {});
+  assert.match(r.text, /maxThrust = 200/);
+  assert.match(r.text, /maxThrust = 7/, 'the other module is untouched');
+  const r2 = MM.apply([part, '@PART[t1] { @MODULE[ModuleEngines]/PROPELLANT[LiquidFuel]/ratio = 0.5 }'], {});
+  assert.match(r2.text, /ratio = 0.5/);
+  const r3 = MM.apply([part, '@PART[t1] { @MODULE[ModuleEngines]/maxThrust = 55 }'], {});
+  assert.match(r3.text, /maxThrust = 55/);
+  const r4 = MM.apply([part, '@PART[t1]/MODULE[ModuleEngines]:NEEDS[SomeMod] { @maxThrust = 1 }'], {});
+  assert.match(r4.text, /maxThrust = 100/, 'skipped without the mod');
+  const r5 = MM.apply([part, '-PART[t1]/MODULE[ModuleOther] {}'], {});
+  assert.doesNotMatch(r5.text, /ModuleOther/);
+});

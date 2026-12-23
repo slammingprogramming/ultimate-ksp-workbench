@@ -19,9 +19,9 @@
  * stage while the last is still burning) is not done.
  */
 (function (root, factory) {
-  if (typeof module === 'object' && module.exports) module.exports = factory(require('./aero.js'), require('./career-data.js'), require('./thermal.js'), require('./data.js'));
-  else root.KSPFlightSim = factory(root.KSPAero, root.KSPCareerData, root.KSPThermal, root.KSPData);
-})(typeof self !== 'undefined' ? self : this, function (A, CD, Th, Data) {
+  if (typeof module === 'object' && module.exports) module.exports = factory(require('./aero.js'), require('./career-data.js'), require('./thermal.js'), require('./data.js'), require('./chute.js'));
+  else root.KSPFlightSim = factory(root.KSPAero, root.KSPCareerData, root.KSPThermal, root.KSPData, root.KSPChute);
+})(typeof self !== 'undefined' ? self : this, function (A, CD, Th, Data, Chute) {
   'use strict';
 
   const DEG = Math.PI / 180;
@@ -634,6 +634,26 @@
     return r ? Object.assign({ ok: true }, r) : { ok: false, reason: 'This craft has no parachute.' };
   }
 
+  /** The heat on every parachute of a craft when it is deployed at a height and speed, and the fastest safe speed there: { ok, rows: [{ id, area, status, shockTemp, limit, finalTemp,
+   *  safeSpeed, riskySpeed, refSpeed }] }. opts: alt (m), speed (m/s). */
+  function chuteHeat(craft, body, opts) {
+    opts = opts || {};
+    if (!(body.atmo > 0)) return { ok: false, reason: (body.id || 'This body') + ' has no air for parachutes.' };
+    const model = A.build(craft, { chutes: true, gear: 'up', fuel: 0.1 });
+    const list = model.parts.filter((e) => e.chuteCubes && e.fd && e.fd.chute);
+    if (!list.length) return { ok: false, reason: 'This craft has no parachute.' };
+    const seen = {}, rows = [];
+    for (const e of list) {
+      const key = e.id || 'chute';
+      if (seen[key]) { seen[key].count++; continue; }
+      const area = A.chuteArea(e), ch = e.fd.chute, sf = Chute.safety(ch, area, body, opts.alt || 0, opts.speed || 0);
+      seen[key] = { id: key, count: 1, area: area, status: sf.status, shockTemp: sf.shockTemp, limit: sf.limit, finalTemp: sf.finalTemp, maxTemp: ch.maxTemp,
+        safeSpeed: Chute.maxSpeed(ch, area, body, opts.alt || 0, 'safe'), riskySpeed: Chute.maxSpeed(ch, area, body, opts.alt || 0, 'risky'), refSpeed: Chute.refSpeed(ch) };
+      rows.push(seen[key]);
+    }
+    return { ok: true, rows: rows };
+  }
+
   /** How good a result is, for comparing runs: an orbit beats everything (less propellant is better), otherwise the higher periapsis wins. */
   const score = (r) => (r.ok ? 1e6 - r.propellantUsed : r.pe);
   /** The dynamic-pressure limits worth trying when the guidance is searched (Pa). */
@@ -659,5 +679,5 @@
     return best;
   }
 
-  return { simulate: simulate, descend: descend, landing: landing, parachute: parachute, chuteOpening: chuteOpening, orbitOf: orbitOf, makeStaging: makeStaging, score: score, QLIST: QLIST, candidates: candidates, search: search };
+  return { simulate: simulate, descend: descend, landing: landing, parachute: parachute, chuteOpening: chuteOpening, chuteHeat: chuteHeat, orbitOf: orbitOf, makeStaging: makeStaging, score: score, QLIST: QLIST, candidates: candidates, search: search };
 });

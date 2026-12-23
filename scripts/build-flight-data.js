@@ -244,6 +244,7 @@ for (const f of files) {
         // (above sea level, or ground within that distance below); the animations last 1 / speed seconds and the drag follows (progress ^ deploymentCurve) between the drag cubes
         chute = { open: num(kv(m, 'minAirPressureToOpen'), 0.01), alt: num(kv(m, 'deployAltitude'), 500), semi: num(kv(m, 'semiDeploymentSpeed'), 1), full: num(kv(m, 'deploymentSpeed'), 1), curve: num(kv(m, 'deploymentCurve'), 2.5),
           maxTemp: num(kv(m, 'chuteMaxTemp'), 600), cut: num(kv(m, 'autoCutSpeed'), 0.5) };
+        for (const [k, f] of [['tma', 'chuteThermalMassPerArea'], ['safe', 'safeMult'], ['risky', 'secondsForRisky']]) if (kv(m, f) !== undefined) chute[k] = num(kv(m, f));
       } else if (mn === 'ModuleResourceIntake') {
         intakes.push({ res: kv(m, 'resourceName') || 'IntakeAir', area: num(kv(m, 'area'), 0.01), speed: num(kv(m, 'intakeSpeed'), 30), scalar: num(kv(m, 'unitScalar'), 0.4),
           mach: curve(m, 'machCurve'), oxygen: bool(kv(m, 'checkForOxygen'), true), water: bool(kv(m, 'underwaterOnly'), false) ? 1 : undefined });

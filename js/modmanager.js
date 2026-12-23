@@ -13,7 +13,9 @@
  *   passes              none (first), :FIRST, :BEFORE[mod], :FOR[mod], :AFTER[mod] (mods in alphabetical order), :LAST[mod], :FINAL
  *   :NEEDS[a,!b,c|d]    a node is dropped unless the mods named are installed (`installed`, plus every mod named in a :FOR[...] of the files)
  *   references          #$key$ (a value of the node), #$../key$ (of its parent), #$NODE[name]/key$ (of a child)
- * Not supported: the /name path syntax of node selectors, `:LAST[]` ordering between different mods' dependencies (alphabetical only), `@key,* `, and the `*` value wildcard in edit keys. */
+ *   paths               @PART[x]/MODULE[y] { ... } (the same as nesting), @MODULE[x]/RESOURCE[y]/amount = 5 (a value inside a child), with the passes and :NEEDS at the end of the path
+ * Passes: every :LAST[mod] runs after every :FOR/:BEFORE/:AFTER pass, mods in alphabetical order (the order the Module Manager documentation gives; not compared with its code, which is not in the game install).
+ * Not supported: `@key,* `, and the `*` value wildcard in edit keys. */
 (function (root, factory) {
   if (typeof module === 'object' && module.exports) module.exports = factory();
   else root.KSPModManager = factory();
@@ -96,6 +98,37 @@
       else if (k === 'BEFORE' || k === 'FOR' || k === 'AFTER' || k === 'LAST') { h.pass = k.toLowerCase(); h.mod = (arg || '').toLowerCase(); }
     }
     return h;
+  }
+
+  // ---- path selectors: `@PART[x]/MODULE[y] { ... }` is `@PART[x] { @MODULE[y] { ... } }`; `@MODULE[x]/key = v` is `@MODULE[x] { @key = v }` ----------------------------------------------------------------------
+  /** Split at `/` outside brackets. */
+  function splitPath(s) { return splitTop(String(s), '/'); }
+  const PASS_SUFFIX = /:(?:FOR|BEFORE|AFTER|LAST|NEEDS)\[[^\]]*\]|:(?:FIRST|FINAL)\b/g;
+  /** A node patch whose name is a path becomes nested node patches. The operator in front applies to the last node; the passes and :NEEDS written at the end belong to the outermost one. */
+  function rewritePath(node) {
+    const name = node.name.trim();
+    const segs = splitPath(name);
+    if (segs.length > 1) {
+      let op = '';
+      if (/^[@%+\-!]/.test(segs[0])) { op = segs[0][0]; segs[0] = segs[0].slice(1); }
+      const tail = segs[segs.length - 1], passes = tail.match(PASS_SUFFIX) || [];
+      segs[segs.length - 1] = tail.replace(PASS_SUFFIX, '');
+      // build from the inside: the last node carries the operator and the body, the ones before it only navigate
+      let inner = { name: op + segs[segs.length - 1], vals: node.vals, children: node.children };
+      for (let i = segs.length - 2; i >= 0; i--) inner = { name: '@' + segs[i] + (i === 0 ? passes.join('') : ''), vals: [], children: [inner] };
+      return inner;
+    }
+    return node;
+  }
+  /** A value line whose key is a path (`@MODULE[x]/RESOURCE[y]/amount`) becomes nested node patches around the value line. */
+  function pathVal(v) {
+    const segs = splitPath(v[0]);
+    if (segs.length < 2) return null;
+    let op = '';
+    if (/^[@%+\-!]/.test(segs[0])) { op = segs[0][0]; segs[0] = segs[0].slice(1); }
+    let inner = { name: 'x', vals: [[op + segs[segs.length - 1], v[1]]], children: [] };
+    for (let i = segs.length - 2; i >= 0; i--) inner = { name: '@' + segs[i], vals: i === segs.length - 2 ? inner.vals : [], children: i === segs.length - 2 ? [] : [inner] };
+    return inner;
   }
 
   // ---- matching --------------------------------------------------------------------------------------------------------------------------------------------------------------
@@ -195,11 +228,15 @@
 
   /** Apply the body of a patch (values and child patches) to a node. `log` collects problems. */
   function applyBody(target, body, parent, log) {
-    for (const v of body.vals) applyVal(target, v[0], v[1], parent);
+    for (const v of body.vals) {
+      const pv = pathVal(v);
+      if (pv) applyNodePatch(target, pv, log); else applyVal(target, v[0], v[1], parent);
+    }
     for (const child of body.children) applyNodePatch(target, child, log);
   }
   /** One node patch against the children of `host` (or, with host === null, against `list` of top-level nodes). Returns how many nodes it touched. */
   function applyNodePatch(host, patch, log, list, skipType) {
+    patch = rewritePath(patch);
     const hd = header(patch.name);
     const pool = host ? host.children : list;
     if (!hd.op) { pool.push(clone(patch)); return 1; }
@@ -224,7 +261,7 @@
     const list = files.map((f, i) => (typeof f === 'string' ? { name: 'file' + (i + 1), text: f } : f));
     const defs = [], patches = [], skipped = [];
     const known = new Set((opts.installed || []).map((x) => String(x).toLowerCase()));
-    const roots = list.map((f) => ({ file: f.name, root: parse(f.text) }));
+    const roots = list.map((f) => { const r = parse(f.text); r.children = r.children.map(rewritePath); return { file: f.name, root: r }; });
     for (const r of roots) for (const n of r.root.children) { const h = header(n.name); if (h.mod && h.pass === 'for') known.add(h.mod); }
     let order = 0;
     for (const r of roots) {
@@ -259,5 +296,5 @@
   /** True when a text holds a patch (a node whose name starts with an operator or carries a pass or :NEEDS). */
   function hasPatches(text) { return parse(text).children.some((n) => /^[@%+\-!]/.test(n.name) || /:(FOR|BEFORE|AFTER|FIRST|LAST|FINAL|NEEDS|HAS)\b/.test(n.name)); }
 
-  return { parse: parse, serialize: serialize, header: header, apply: apply, hasPatches: hasPatches, nameMatches: nameMatches };
+  return { rewritePath: rewritePath, parse: parse, serialize: serialize, header: header, apply: apply, hasPatches: hasPatches, nameMatches: nameMatches };
 });
