@@ -429,7 +429,7 @@
     const out = {
       title: get(game, 'Title') || '', mode: get(game, 'Mode') || '', ut: null,
       funds: null, sci: null, rep: null,
-      difficulty: null, facilities: {}, tech: [], parts: [], contracts: [], strategies: [], progress: [],
+      science: [], difficulty: null, facilities: {}, tech: [], parts: [], contracts: [], strategies: [], progress: [],
     };
     const params = game.children.find((c) => c.name === 'PARAMETERS');
     const career = params && params.children.find((c) => c.name === 'CAREER');
@@ -444,6 +444,37 @@
     // Kerbals on the roster that count for the hiring price (KerbalRoster.GetActiveCrewCount): crew that are not dead or missing
     const roster = game.children.find((c) => c.name === 'ROSTER');
     if (roster) out.crew = roster.children.filter((k) => k.name === 'KERBAL' && /^Crew$/i.test(get(k, 'type') || 'Crew') && !/^(Dead|Missing)$/i.test(get(k, 'state') || '')).length;
+    // every kerbal with the flights in their career log ("<flight number> = <Type>,<Body>"): the experience rules run on these
+    out.kerbals = [];
+    for (const k of (roster ? roster.children : []).filter((c) => c.name === 'KERBAL')) {
+      const logOf = (nm) => {
+        const log = k.children.find((c) => c.name === nm), flights = [];
+        for (const v of log ? log.vals : []) {
+          if (!/^\d+$/.test(v[0])) continue;
+          const parts = String(v[1]).split(',');
+          (flights[+v[0]] = flights[+v[0]] || []).push({ type: parts[0].trim(), body: (parts[1] || '').trim() });
+        }
+        return Array.from(flights, (f) => f || []);
+      };
+      out.kerbals.push({ name: get(k, 'name') || '', trait: get(k, 'trait') || '', type: get(k, 'type') || 'Crew', state: get(k, 'state') || '', gender: get(k, 'gender') || '',
+        veteran: bool(get(k, 'veteran')), hero: bool(get(k, 'hero')), career: logOf('CAREER_LOG'), flight: logOf('FLIGHT_LOG') });
+    }
+    // asteroids and comets: the saved part mass is the real one once the object has been loaded in the game (ModuleAsteroid / ModuleCometInfo present); before that it is the prefab's
+    // placeholder (150 t for an asteroid), so it is flagged as not known
+    out.objects = [];
+    const flightState = game.children.find((c) => c.name === 'FLIGHTSTATE');
+    for (const v of (flightState ? flightState.children : []).filter((c) => c.name === 'VESSEL' && /^SpaceObject$/i.test(get(c, 'type') || ''))) {
+      const part = v.children.find((c) => c.name === 'PART');
+      const mods = part ? part.children.filter((c) => c.name === 'MODULE') : [];
+      const modAst = mods.find((m) => get(m, 'name') === 'ModuleAsteroid'), modCom = mods.find((m) => /^ModuleComet/.test(get(m, 'name') || ''));
+      const disc = v.children.find((c) => c.name === 'DISCOVERY'), orbit = v.children.find((c) => c.name === 'ORBIT');
+      const pre = modAst ? /PA_(\w)$/.exec(get(modAst, 'prefabBaseURL') || '') : null;
+      const size = disc ? num(get(disc, 'size')) : undefined;
+      out.objects.push({ name: get(v, 'name') || '', kind: /Comet/i.test(part ? get(part, 'name') || '' : '') || modCom ? 'comet' : 'asteroid',
+        cls: pre ? pre[1] : size !== undefined ? String.fromCharCode(65 + size) : '', mass: part ? num(get(part, 'mass')) : undefined, massKnown: !!(modAst || modCom),
+        seed: modAst ? num(get(modAst, 'seed')) : undefined, tracked: disc ? num(get(disc, 'state')) : undefined, lifetime: disc ? num(get(disc, 'lifetime')) : undefined,
+        orbit: orbit ? { sma: num(get(orbit, 'SMA')), ecc: num(get(orbit, 'ECC')), inc: num(get(orbit, 'INC')), ref: num(get(orbit, 'REF')) } : null });
+    }
     const flight = game.children.find((c) => c.name === 'FLIGHTSTATE');
     if (flight) out.ut = num(get(flight, 'UT')) === undefined ? null : num(get(flight, 'UT'));
     for (const sc of game.children.filter((c) => c.name === 'SCENARIO')) {
@@ -452,6 +483,8 @@
       else if (name === 'Reputation') out.rep = num(get(sc, 'rep'));
       else if (name === 'ResearchAndDevelopment') {
         out.sci = num(get(sc, 'sci'));
+        // every science subject met so far: points earned (sci) against the most it can ever give (cap)
+        out.science = sc.children.filter((c) => c.name === 'Science' && get(c, 'id')).map((c) => ({ id: get(c, 'id'), title: get(c, 'title') || '', sci: num(get(c, 'sci')) || 0, cap: num(get(c, 'cap')) || 0 }));
         for (const t of sc.children.filter((c) => c.name === 'Tech')) {
           const id = get(t, 'id');
           if (!id) continue;

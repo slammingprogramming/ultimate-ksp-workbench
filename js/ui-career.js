@@ -44,7 +44,7 @@
 
     function render() {
       const c = career(), s = c.state;
-      out.replaceChildren(...[stateCard(c, s), financeCard(c, s), facilityCard(c, s), techCard(c, s), milestoneCard(c, s), strategyCard(c, s), hireCard(c, s), xpCard(c), scienceCard(c, s), labCard(c), contractCard(c, s), mixCard(c)].filter(Boolean));
+      out.replaceChildren(...[stateCard(c, s), financeCard(c, s), facilityCard(c, s), techCard(c, s), milestoneCard(c, s), strategyCard(c, s), hireCard(c, s), xpCard(c, s), objectsCard(c, s), doneCard(c, s), scienceCard(c, s), labCard(c), contractCard(c, s), mixCard(c)].filter(Boolean));
       keepOpen(out, c);
     }
     /** A card the user opened or closed stays that way when the tab redraws after an edit. */
@@ -233,25 +233,63 @@
 
     // ---- science ----------------------------------------------------------------------------------------------
     // ---- hiring --------------------------------------------------------------------------------------------
-    /** Kerbal experience: the points of each type of event at each body, and what a planned flight adds. */
-    function xpCard(c) {
-      const X = c.xp || (c.xp = { have: 0, home: 'Kerbin', picked: ['Kerbin:Orbit'] });
-      const bodies = Object.keys(CD.bodyScience), types = Object.keys(Career.XP_TYPES);
+    /** Kerbal experience: from a kerbal's career log (imported from a save) or by hand, what planned flights add, the Astronaut Complex's limits and training. */
+    function xpCard(c, s) {
+      const X = c.xp || (c.xp = {});
+      if (!Array.isArray(X.done)) X.done = [];            // 'Body:Type' pairs flown by hand
+      if (!Array.isArray(X.picked)) X.picked = X.picked && X.picked.length ? X.picked : [];
+      if (!X.home) X.home = 'Kerbin';
+      const roster = (s.kerbals || []).filter((k) => k.type === 'Crew' || !k.type);
+      const kerb = roster.find((k) => k.name === X.kerbal);
+      const bodies = Object.keys(CD.bodyScience), types = Object.keys(Career.XP_TYPES).filter((t) => !/^Training/.test(t));
+      const toEvents = (list) => list.map((k) => ({ body: k.split(':')[0], type: k.split(':')[1] }));
+      const done = kerb ? kerb.career : [toEvents(X.done)];
+      const planned = toEvents(X.picked);
+      const g = Career.xpGain(done, [planned], X.home), log = Career.xpOfLog(done, X.home);
+      const lvlNow = Career.xpLevel(g.before), lvlAfter = Career.xpLevel(g.after);
+      const ac = (s.facilities && s.facilities.AstronautComplex) || 1;
       const picked = new Set(X.picked);
-      const flight = Career.flightXP(X.picked.map((k) => ({ body: k.split(':')[0], type: k.split(':')[1] })), X.home);
-      const total = X.have + flight.total, lvl = Career.xpLevel(total), lv0 = Career.xpLevel(X.have);
       const cell = (b, t) => {
         const v = Career.xpValue(t, b, X.home), k = b + ':' + t;
-        return h('td', { class: 'num' }, v > 0 ? h('label', { class: 'chk' }, (() => { const i = h('input', { type: 'checkbox', checked: picked.has(k), 'aria-label': t + ' at ' + b }); i.addEventListener('change', () => { if (i.checked) X.picked.push(k); else X.picked = X.picked.filter((q) => q !== k); changed(); }); return i; })(), ' ' + (Math.round(v * 100) / 100)) : '–');
+        if (!(v > 0)) return h('td', { class: 'num', text: '–' });
+        const i = h('input', { type: 'checkbox', checked: picked.has(k), 'aria-label': 'Plan ' + t + ' at ' + b });
+        i.addEventListener('change', () => { if (i.checked) X.picked.push(k); else X.picked = X.picked.filter((q) => q !== k); changed(); });
+        return h('td', { class: 'num' }, h('label', { class: 'chk' }, i, ' ' + (Math.round(v * 100) / 100)));
       };
+      const sel = h('select', { 'aria-label': 'Kerbal' }, [h('option', { value: '', text: 'By hand (no kerbal)' })].concat(roster.map((k) => h('option', { value: k.name, text: k.name + ' (' + k.trait + ')' }))));
+      sel.value = kerb ? kerb.name : '';
+      sel.addEventListener('change', () => { X.kerbal = sel.value; changed(); });
+      const trips = Career.xpTrips(done, X.home).slice(0, 5);
       return h('details', { class: 'card' },
-        h('summary', { text: 'Kerbal experience: points a flight earns' }),
-        h('p', { class: 'hint', text: 'Each body a flight visits counts once, for its best event there: the points of the event type times the body\u2019s recovery value, the "home" figure on the home world and the "away" figure elsewhere (a flight that ends in death counts for nothing). Levels come at ' + Career.XP_LEVELS.join(', ') + ' points. Tick the events of the flight you plan. Not included: the training the Astronaut Complex gives.' }),
-        h('div', { class: 'row' }, field('Points the kerbal has', num(X.have, (v) => { X.have = v === null ? 0 : Math.max(0, v); changed(); })),
-          field('Home world', select(bodies.map((b) => [b, b]), X.home, (v) => { X.home = v; changed(); }))),
-        h('p', { text: 'This flight: ' + (Math.round(flight.total * 100) / 100) + ' points' + (flight.rows.length ? ' (' + flight.rows.map((r) => r.body + ' ' + r.type + ' ' + (Math.round(r.xp * 100) / 100)).join(', ') + ')' : '') + '. Total ' + (Math.round(total * 100) / 100) + ': level ' + lvl + (lvl > lv0 ? ' (up from ' + lv0 + ')' : '') + (lvl < Career.XP_LEVELS.length ? ', next level at ' + Career.XP_LEVELS[lvl] + '.' : ', the highest level.') }),
+        h('summary', { text: 'Kerbal experience and training' }),
+        h('p', { class: 'hint', text: 'The game adds up, over every flight a kerbal has ever flown, the single best entry at each body (the points of the event type times the body\u2019s recovery value, the "home" figure on the home world and the "away" figure elsewhere). A second orbit of the same body adds nothing. Levels come at ' + Career.XP_LEVELS.join(', ') + ' points. Training is an entry too: level n is "Training n" at home, worth the level\u2019s threshold, so it replaces a smaller Kerbin entry rather than adding to it. ' + (roster.length ? 'Pick a kerbal from the save to start from their real log.' : 'Import a save on this tab to pick a kerbal and start from their real log.') }),
+        h('div', { class: 'row' }, field('Kerbal', sel), field('Home world', select(bodies.map((b) => [b, b]), X.home, (v) => { X.home = v; changed(); }))),
+        h('p', { text: 'Now ' + (Math.round(g.before * 100) / 100) + ' points, level ' + lvlNow + '. With the ticked flights ' + (Math.round(g.after * 100) / 100) + ' (+' + (Math.round(g.gain * 100) / 100) + '), level ' + lvlAfter + (lvlAfter < Career.XP_LEVELS.length ? '; the next level needs ' + Career.XP_LEVELS[lvlAfter] + '.' : ', the highest level.') }),
+        log.rows.length ? h('p', { class: 'hint', text: 'Counted so far: ' + log.rows.map((r) => r.body + ' ' + r.type + ' ' + (Math.round(r.xp * 100) / 100)).join(', ') + '.' }) : null,
+        h('p', { text: 'Astronaut Complex level ' + ac + ': ' + (Career.crewLimit(ac) === Infinity ? 'unlimited' : Career.crewLimit(ac)) + ' active kerbals, "Max Level" ' + Career.crewMaxLevel(ac) + (Career.crewMaxLevel(ac) < 5 ? ' (the game shows this limit on the facility; upgrade it for more).' : '.') + ' Training to level ' + Math.max(lvlNow + 1, 1) + ' would put ' + (Career.XP_LEVELS[Math.min(4, lvlNow)]) + ' points at ' + X.home + '.' }),
+        trips.length ? h('p', { class: 'hint', text: 'Biggest gains from one more trip: ' + trips.map((t) => t.name + ' +' + (Math.round(t.gain * 100) / 100)).join(', ') + '.' }) : null,
         h('div', { class: 'scroll' }, h('table', {}, h('thead', {}, h('tr', {}, [h('th', { text: 'Body' })].concat(types.map((t) => h('th', { class: 'num', text: t }))))),
           h('tbody', {}, bodies.map((b) => h('tr', {}, [h('td', { text: b })].concat(types.map((t) => cell(b, t)))))))));
+    }
+
+    /** What the save has already collected, per world, and which subjects are still partly open. */
+    function doneCard(c, s) {
+      const rows = Career.scienceDone(s.science);
+      if (!rows.length) return null;
+      const f1 = (v) => (Math.round(v * 10) / 10).toLocaleString();
+      return h('details', { class: 'card' }, h('summary', { text: 'Science collected so far (' + rows.reduce((a, r) => a + r.subjects, 0) + ' subjects)' }),
+        h('p', { class: 'hint', text: 'Read from the subjects in the save: the points each has given and the most it can give. "Still open" is what is left in the subjects you have already met, not counting experiments and places you have not tried.' }),
+        h('div', { class: 'scroll' }, table(['World', 'Subjects', 'Earned', 'Cap of those', 'Still open', 'Biggest open ones'], rows.map((r) => ({ cells: [r.body, String(r.subjects), f1(r.earned), f1(r.cap), f1(r.cap - r.earned), r.open.slice(0, 3).map((o) => o.title + ' (' + f1(o.left) + ')').join('; ') || '–'] })))));
+    }
+
+    /** Asteroids and comets of the save: the saved mass is the real one once the object was loaded in the game. */
+    function objectsCard(c, s) {
+      const list = s.objects || [];
+      if (!list.length) return null;
+      const f1 = (v) => (v === undefined || v === null ? '–' : (Math.round(v * 100) / 100).toLocaleString());
+      return h('details', { class: 'card' }, h('summary', { text: 'Asteroids and comets in the save (' + list.length + ')' }),
+        h('p', { class: 'hint', text: 'The game makes an asteroid\u2019s shape and mass when you first load it (come within physics range); the mass is then saved with it. Before that the file holds a 150 t placeholder, shown here as unknown. The class letter is the size class.' }),
+        h('div', { class: 'scroll' }, table(['Name', 'Kind', 'Class', 'Mass (t)', 'Orbit', 'Time left'], list.map((o) => ({ cells: [o.name, o.kind, o.cls || '–', o.massKnown ? f1(o.mass) : 'not loaded yet', o.orbit ? 'a ' + (o.orbit.sma / 1e9).toFixed(2) + ' Gm, e ' + o.orbit.ecc.toFixed(3) + ', i ' + o.orbit.inc.toFixed(1) + '\u00b0' : '–', o.lifetime ? (o.lifetime / 21600 > 1 ? Math.round(o.lifetime / 21600) + ' days' : Math.round(o.lifetime / 3600) + ' h') : '–'] })))));
     }
 
     function hireCard(c, s) {

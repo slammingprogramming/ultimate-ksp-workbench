@@ -116,6 +116,14 @@ The Career tab's **Research lab** card runs the Mobile Processing Lab: data stor
 
 The lab does not store a result's transmission value. The game works out the lab's own number for each result (`ExperimentResultDialogPage.UpdatePageLabValue`): the result's recovery value in science points, times `1 + SurfaceBonus` (0.1) if the vessel with the lab is landed, times `1 + ContextBonus` (0.25) if the result was made at the body the lab is at, times `homeworldMultiplier` (0.1) if the lab is landed or splashed at the home world (a lab on the ground at Kerbin gets a tenth), then rounded. That number is the data the lab stores against its 750 limit and, times the converter's multiplier (5), the science it pays out. The Research lab card on the Career tab computes it. **Transmitting gets no lab bonus.** The bonus a transmission shows in the result dialog comes from signal strength (the Network tab's science card), capped so it never pays more than the result's value.
 
-## Kerbal experience
+## Kerbal experience and training
 
-The card *Kerbal experience: points a flight earns* applies the game's rules (read from `KerbalRoster`): each body a flight visits counts once, for its best event there, worth the event type's points times the body's recovery value. Home-world / away figures: orbit 2 / 1.5, flyby 1.5 / 1, flight 1 / 2, suborbit 1 / 0, escape 0 / 1, landing 0 / 2.3, flag 0 / 2.5. A flight that ends in a death scores nothing. Levels come at 2, 8, 16, 32 and 64 points. The Astronaut Complex training is not modelled.
+The card *Kerbal experience and training* applies the game's rules (read from `KerbalRoster`). Over every flight a kerbal has ever flown, for each body **only the single best entry counts** (the event's points times the body's recovery value; home figures: orbit 2, flyby 1.5, flight 1, suborbit 1; away figures: flag 2.5, landing 2.3, orbit 1.5, flyby 1, escape 1), and the bodies add up. A second orbit of a body already counted adds nothing. A flight that ends in death wipes what was collected. Levels come at 2, 8, 16, 32 and 64 points.
+
+*Training* in the stock game is an entry in the same log: level n is "Training n" at the home world, worth that level's threshold (2, 8, 16, 32, 64), so it replaces a smaller home entry rather than adding to it. The Astronaut Complex limits the active crew (5, 12, unlimited at levels 1, 2, 3) and lists a "Max Level" (1, 3, 5). I could not find where the game enforces that level limit, so the card shows it but does not cap results by it.
+
+Import a save on this tab and the card can start from any kerbal's real log, show what is counted, what a planned flight adds, and which single trips add the most.
+
+## Asteroids, comets and the science already collected
+
+An imported save lists its asteroids and comets. The game builds an asteroid's mesh, and so its mass, the first time you load it near them; the mass is then saved with the part. Before that the file holds the prefab's 150 t placeholder, which the app shows as "not loaded yet". The size class letter comes from the object's discovery record or the saved prefab. Science subjects in the save are summed per world: earned, cap, and what is still open in the subjects you have met.

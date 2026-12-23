@@ -459,20 +459,54 @@ test('mission: transfers between different planet systems (Kerbin to Laythe, Mun
   assert.ok(Math.abs(fromMun.dv - fromKerbin.dv) < 1500, 'leaving from the Mun is within a km/s of leaving from Kerbin orbit');
 });
 
-test('Kerbal experience: values per event and body, the best event per body per flight, levels at 2, 8, 16, 32, 64', () => {
+test('Kerbal experience: best entry per body over the whole career log, levels at 2, 8, 16, 32, 64, training as an entry', () => {
+  const ev = (type, body) => ({ type, body });
   // a Kerbin orbit is 2 points (home value 2 x Kerbin's recovery value 1): the first level
   assert.equal(Career.xpValue('Orbit', 'Kerbin'), 2);
-  assert.equal(Career.xpLevel(Career.flightXP([{ type: 'Orbit', body: 'Kerbin' }]).total), 1);
+  assert.equal(Career.xpLevel(Career.xpOfLog([[ev('Orbit', 'Kerbin')]]).total), 1);
   // the Mun: away values times its recovery value (2)
   assert.equal(Career.xpValue('Land', 'Mun'), 4.6);
   assert.equal(Career.xpValue('PlantFlag', 'Mun'), 5);
   assert.equal(Career.xpValue('Land', 'Kerbin'), 0, 'landing at home scores nothing');
   assert.equal(Career.xpValue('Suborbit', 'Mun'), 0, 'a suborbit away from home scores nothing');
-  // only the best entry at each body counts in a flight
-  const f = Career.flightXP([{ type: 'Flyby', body: 'Mun' }, { type: 'Orbit', body: 'Mun' }, { type: 'Land', body: 'Mun' }, { type: 'PlantFlag', body: 'Mun' }, { type: 'Orbit', body: 'Kerbin' }]);
+  // only the best entry at each body counts, across flights: a second Kerbin orbit adds nothing, a flag at the Mun beats its landing
+  const f = Career.xpOfLog([[ev('Flyby', 'Mun'), ev('Orbit', 'Kerbin')], [ev('Land', 'Mun'), ev('PlantFlag', 'Mun')], [ev('Orbit', 'Kerbin')]]);
   assert.equal(f.total, 5 + 2);
   assert.equal(f.rows.length, 2);
-  // death scores nothing
-  assert.equal(Career.flightXP([{ type: 'Orbit', body: 'Kerbin' }, { type: 'Die', body: 'Kerbin' }]).total, 0);
+  assert.equal(Career.xpGain([[ev('Orbit', 'Kerbin')]], [[ev('Orbit', 'Kerbin')]]).gain, 0);
+  assert.equal(Career.xpGain([[ev('Orbit', 'Kerbin')]], [[ev('Flyby', 'Mun')]]).gain, 2);
+  // a flight that ends in death wipes what was collected
+  assert.equal(Career.xpOfLog([[ev('Orbit', 'Kerbin')], [ev('Orbit', 'Mun'), ev('Die', 'Mun')]]).total, 0);
+  // training: level n at home is worth the threshold and replaces the smaller Kerbin entries
+  assert.equal(Career.xpValue('Training3', 'Kerbin'), 16);
+  assert.equal(Career.xpLevel(Career.xpOfLog([[ev('Training3', 'Kerbin'), ev('Orbit', 'Kerbin')]]).total), 3);
   assert.deepEqual([0, 1.99, 2, 7.9, 8, 16, 63, 64, 500].map(Career.xpLevel), [0, 0, 1, 1, 2, 3, 4, 5, 5]);
+  // the Astronaut Complex: crew limit and the level it lists
+  assert.deepEqual([1, 2, 3].map(Career.crewLimit), [5, 12, Infinity]);
+  assert.deepEqual([1, 2, 3].map(Career.crewMaxLevel), [1, 3, 5]);
+});
+
+test('a save is read for its kerbals (with logs) and its asteroids and comets (real mass only once loaded)', () => {
+  const P = require('../js/parsers.js');
+  const text = ['GAME', '{', '\tROSTER', '\t{', '\t\tKERBAL', '\t\t{', '\t\t\tname = Jebediah Kerman', '\t\t\ttrait = Pilot', '\t\t\ttype = Crew', '\t\t\tstate = Available',
+    '\t\t\tCAREER_LOG', '\t\t\t{', '\t\t\t\tflight = 1', '\t\t\t\t0 = Flight,Kerbin', '\t\t\t\t0 = Orbit,Kerbin', '\t\t\t\t1 = Flyby,Mun', '\t\t\t}', '\t\t}', '\t}',
+    '\tFLIGHTSTATE', '\t{', '\t\tVESSEL', '\t\t{', '\t\t\tname = Ast. ABC-123', '\t\t\ttype = SpaceObject', '\t\t\tPART', '\t\t\t{', '\t\t\t\tname = PotatoRoid', '\t\t\t\tmass = 150', '\t\t\t}',
+    '\t\t\tDISCOVERY', '\t\t\t{', '\t\t\t\tstate = 1', '\t\t\t\tsize = 3', '\t\t\t}', '\t\t}',
+    '\t\tVESSEL', '\t\t{', '\t\t\tname = Ast. LOADED', '\t\t\ttype = SpaceObject', '\t\t\tPART', '\t\t\t{', '\t\t\t\tname = PotatoRoid', '\t\t\t\tmass = 30.5',
+    '\t\t\t\tMODULE', '\t\t\t\t{', '\t\t\t\t\tname = ModuleAsteroid', '\t\t\t\t\tseed = 42', '\t\t\t\t\tprefabBaseURL = Procedural/PA_B', '\t\t\t\t}', '\t\t\t}', '\t\t}', '\t}', '}'].join('\n');
+  const c = P.parseCareer(text);
+  assert.equal(c.kerbals.length, 1);
+  assert.deepEqual(c.kerbals[0].career, [[{ type: 'Flight', body: 'Kerbin' }, { type: 'Orbit', body: 'Kerbin' }], [{ type: 'Flyby', body: 'Mun' }]]);
+  assert.equal(Career.xpOfLog(c.kerbals[0].career).total, 2 + 2);
+  assert.equal(c.objects.length, 2);
+  assert.deepEqual([c.objects[0].cls, c.objects[0].massKnown], ['D', false]);
+  assert.deepEqual([c.objects[1].cls, c.objects[1].massKnown, c.objects[1].mass, c.objects[1].seed], ['B', true, 30.5, 42]);
+});
+
+test('collected science is summed per world from the subjects of a save', () => {
+  const r = Career.scienceDone([{ id: 'crewReport@KerbinSrfLandedLaunchPad', title: 'a', sci: 1.5, cap: 1.5 }, { id: 'mysteryGoo@MunInSpaceLow', title: 'b', sci: 2, cap: 7 }, { id: 'mysteryGoo@MunSrfLandedMidlands', title: 'c', sci: 7, cap: 7 }]);
+  const mun = r.find((x) => x.body === 'Mun'), kerbin = r.find((x) => x.body === 'Kerbin');
+  assert.equal(mun.subjects, 2); assert.equal(mun.earned, 9); assert.equal(mun.cap, 14);
+  assert.equal(mun.open.length, 1); assert.equal(mun.open[0].left, 5);
+  assert.equal(kerbin.open.length, 0);
 });

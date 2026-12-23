@@ -64,6 +64,9 @@
     if (c.ut !== null) s.ut = c.ut;
     if (c.crew !== undefined) s.crew = c.crew;
     s.records = Object.assign({}, c.records || {});
+    s.science = (c.science || []).slice();
+    s.kerbals = (c.kerbals || []).slice();
+    s.objects = (c.objects || []).slice();
     return s;
   }
 
@@ -644,32 +647,79 @@
   }
 
   // ---- Kerbal experience (KerbalRoster, read with tools/ildump) ------------------------------------------------------------------------------------------------------------
-  // A flight's log entries give experience: for every body visited, the best entry there counts (type value x the body's recovery value), the value being the "home" one on the
-  // home world and the "away" one elsewhere; a flight that ends in death counts for nothing. Levels come at 2, 8, 16, 32 and 64 points. [away, home]; zero means no points that side.
-  const XP_TYPES = { PlantFlag: [2.5, 0], Land: [2.3, 0], Flight: [2, 1], Suborbit: [0, 1], Flyby: [1, 1.5], Escape: [1, 0], Orbit: [1.5, 2] };
+  // A kerbal's points: over ALL the flights in the career log, for every body only the single best entry counts (the entry's type value x the body's recovery value, the
+  // "home" figure on the home world and the "away" figure elsewhere), and the bodies add up. A flight that ends in death clears everything collected so far. Levels come at
+  // 2, 8, 16, 32 and 64 points. Training at the Astronaut Complex's level is an entry too: "Training<n>" at the home world is worth the threshold of level n.
+  // Values are [away, home]; zero means no points that side.
   const XP_LEVELS = [2, 8, 16, 32, 64];
+  const XP_TYPES = { PlantFlag: [2.5, 0], Land: [2.3, 0], Flight: [2, 1], Suborbit: [0, 1], Flyby: [1, 1.5], Escape: [1, 0], Orbit: [1.5, 2] };
+  XP_LEVELS.forEach((v, i) => { XP_TYPES['Training' + (i + 1)] = [v, v]; });
   function xpValue(type, body, home) {
     const t = XP_TYPES[type], b = CD.bodyScience[body];
     if (!t || !b) return 0;
     return t[body === (home || 'Kerbin') ? 1 : 0] * b.recovery;
   }
-  /** events: [{ type, body }] of one flight (a flight ending in 'Die' scores nothing). Returns { total, rows: [{ body, type, xp }] }: per body the best entry. */
-  function flightXP(events, home) {
-    const best = {};
-    let died = false;
-    for (const e of events || []) {
-      if (e.type === 'Die') { died = true; continue; }
-      const v = xpValue(e.type, e.body, home);
-      if (v > 0 && (!best[e.body] || best[e.body].xp < v)) best[e.body] = { body: e.body, type: e.type, xp: v };
+  /** flights: a list of flights, each a list of { type, body } entries (the career log of a kerbal). Returns { total, rows: [{ body, type, xp }] }, one row per body. */
+  function xpOfLog(flights, home) {
+    let best = {};
+    for (const flight of flights || []) {
+      const list = flight || [];
+      if (list.length && list[list.length - 1].type === 'Die') { best = {}; continue; }
+      for (const e of list) {
+        const v = xpValue(e.type, e.body, home);
+        if (v > 0 && (!best[e.body] || best[e.body].xp < v)) best[e.body] = { body: e.body, type: e.type, xp: v };
+      }
     }
-    const rows = died ? [] : Object.values(best);
+    const rows = Object.values(best);
     return { total: rows.reduce((s2, r) => s2 + r.xp, 0), rows: rows };
+  }
+  /** What more flights add on top of the flights already flown: { before, after, gain }. */
+  function xpGain(done, planned, home) {
+    const before = xpOfLog(done, home).total, after = xpOfLog((done || []).concat(planned || []), home).total;
+    return { before: before, after: after, gain: after - before };
   }
   /** The experience level (0-5) of a total: the number of thresholds reached. */
   function xpLevel(xp) { let l = 0; while (l < XP_LEVELS.length && xp >= XP_LEVELS[l]) l++; return l; }
+  // The Astronaut Complex (GameVariables.GetActiveCrewLimit / GetCrewLevelLimit, by the facility level 1-3): how many kerbals may be active, and the "Max Level" of kerbal it lists.
+  const CREW_LIMIT = [5, 12, Infinity], CREW_MAX_LEVEL = [1, 3, 5];
+  const crewLimit = (level) => CREW_LIMIT[Math.max(0, Math.min(2, (level || 1) - 1))];
+  const crewMaxLevel = (level) => CREW_MAX_LEVEL[Math.max(0, Math.min(2, (level || 1) - 1))];
+  /** Trips (lists of events) that earn points, to plan from: the points each is worth on top of the flights done. */
+  const TRIPS = [
+    { name: 'Kerbin: fly, land, orbit', events: [['Flight', 'Kerbin'], ['Orbit', 'Kerbin']] },
+    { name: 'Mun flyby', events: [['Flyby', 'Mun']] },
+    { name: 'Mun orbit', events: [['Orbit', 'Mun']] },
+    { name: 'Mun landing with a flag', events: [['Orbit', 'Mun'], ['Land', 'Mun'], ['PlantFlag', 'Mun']] },
+    { name: 'Minmus landing with a flag', events: [['Orbit', 'Minmus'], ['Land', 'Minmus'], ['PlantFlag', 'Minmus']] },
+    { name: 'Duna landing with a flag', events: [['Orbit', 'Duna'], ['Land', 'Duna'], ['PlantFlag', 'Duna']] },
+    { name: 'Eve flyby', events: [['Flyby', 'Eve']] },
+    { name: 'Jool flyby', events: [['Flyby', 'Jool']] },
+  ];
+  function xpTrips(done, home) {
+    return TRIPS.map((t) => {
+      const g = xpGain(done, [t.events.map((e) => ({ type: e[0], body: e[1] }))], home);
+      return { name: t.name, gain: g.gain };
+    }).filter((t) => t.gain > 0).sort((a, b) => b.gain - a.gain);
+  }
+
+  /** The science already collected, from the subjects in a save ("experiment@BodySituationBiome"): per body the points earned and what is still open in the subjects met. */
+  function scienceDone(list) {
+    const by = {};
+    const bodies = Object.keys(CD.bodyScience).sort((a, b) => b.length - a.length);
+    for (const x of list || []) {
+      const at = String(x.id).split('@')[1] || '';
+      const body = bodies.find((b) => at.indexOf(b) === 0) || (at === '' || /^(Kerbin|Sun)?$/.test(at) ? 'Kerbin' : 'Other');
+      const r = by[body] || (by[body] = { body: body, subjects: 0, earned: 0, cap: 0, open: [] });
+      r.subjects++; r.earned += x.sci; r.cap += x.cap;
+      if (x.cap - x.sci > 0.05) r.open.push({ id: x.id, title: x.title, left: x.cap - x.sci });
+    }
+    for (const k of Object.keys(by)) by[k].open.sort((a, b) => b.left - a.left);
+    return Object.values(by).sort((a, b) => b.earned - a.earned);
+  }
 
   return {
-    XP_TYPES: XP_TYPES, XP_LEVELS: XP_LEVELS, xpValue: xpValue, flightXP: flightXP, xpLevel: xpLevel,
+    scienceDone: scienceDone,
+    XP_TYPES: XP_TYPES, XP_LEVELS: XP_LEVELS, xpValue: xpValue, xpOfLog: xpOfLog, xpGain: xpGain, xpLevel: xpLevel, crewLimit: crewLimit, crewMaxLevel: crewMaxLevel, xpTrips: xpTrips,
     hireCost: hireCost, CRAFT_LIMITS: CRAFT_LIMITS, fitsSize: fitsSize,
     transmitBonus: transmitBonus, transmitValue: transmitValue, SCIENCE_SIGNAL: SCIENCE_SIGNAL,
     strategyEffect: strategyEffect, strategyTable: strategyTable, strategyCost: strategyCost,
