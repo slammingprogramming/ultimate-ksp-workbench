@@ -86,7 +86,8 @@
       return {
         stored: stored, pid: val(n, 'persistentId'), uid: cut > 0 ? full.slice(cut + 1) : undefined, tpers: pd ? (val(pd, 'tpersID') !== undefined ? val(pd, 'tpersID') : val(pd, 'tgt')) : undefined, sepI: num(val(n, 'sepI'), -1), resPri: num(val(n, 'resPri'), 0),
         name: name, istg: num(val(n, 'istg'), -1), dstg: num(val(n, 'dstg'), -1), res: res, thrust: thrust,
-        pos: vec(val(n, 'pos')), rot: vec(val(n, 'rot'), [0, 0, 0, 1]),   // position (m) and rotation (quaternion x, y, z, w) in the craft's own frame
+        pos: vec(val(n, 'pos')), rot: vec(val(n, 'rot'), [0, 0, 0, 1]), mir: vec(val(n, 'mir'), [1, 1, 1]),   // mir: -1 on x for the mirrored copy of a part
+        // position (m) and rotation (quaternion x, y, z, w) in the craft's own frame
         extra: n.children.filter((c) => c.name === 'MODULE').map((m) => m.vals.reduce((o, v) => { if (!(v[0] in o)) o[v[0]] = v[1]; return o; }, {})),
         modCost: num(val(n, 'modCost'), 0), modMass: num(val(n, 'modMass'), 0),   // modMass of a fairing is the mass of its panels
         fairing: (function () { const m = n.children.find((c) => c.name === 'MODULE' && val(c, 'name') === 'ModuleProceduralFairing'); return m ? m.children.filter((c) => c.name === 'XSECTION').map((x) => [num(val(x, 'h'), 0), num(val(x, 'r'), 0)]) : null; })(),

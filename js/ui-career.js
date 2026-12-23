@@ -335,6 +335,7 @@
       const Lab = window.KSPLab, lab = Lab && Lab.part();
       if (!lab) return null;
       const L = c.lab || (c.lab = { data: 750, levels: '3', days: 30, held: 0 });
+      const V = L.value || (L.value = { ref: 10, where: 'orbit', sameBody: true, atHome: false });
       const levels = String(L.levels).split(/[ ,;]+/).filter((x) => x !== '').map((x) => parseInt(x, 10)).filter((x) => isFinite(x));
       const r = Lab.run({ data: L.data, levels: levels, days: L.days, held: L.held });
       const txt = (v) => (!isFinite(v) ? 'never' : v < 100 ? v.toFixed(1) : Math.round(v).toLocaleString('en-US'));
@@ -345,6 +346,14 @@
         h('p', { class: 'hint', text: 'The Mobile Processing Lab holds up to ' + lab.storage + ' Mits of experiment data and turns it into science (×' + lab.mult + ' per unit of data), a fixed share each second: the more scientists, and the higher their level, the faster. It needs ' + lab.power + ' charge per second while it runs (' + lab.ec + ' for the lab\'s own systems), stops when it holds ' + lab.cap + ' science (transmit or bring it home), and does nothing without a scientist. Read from the game\'s converter code (Rate = multiplier × scientists × data ÷ 10^' + lab.time + '; each scientist counts 1 + ' + lab.scientist + ' × level). The lab\'s bonus on transmitted science is not included.' }),
         h('div', { class: 'row' }, field('Data in the lab (Mits)', num(L.data, (v) => { L.data = v === null ? 750 : Math.max(0, Math.min(lab.storage, v)); changed(); })),
           field('Scientist levels (e.g. 3 or 5 5)', levelsIn), field('Days to run (6 h)', num(L.days, (v) => { L.days = v === null ? 30 : Math.max(0, v); changed(); })), field('Science already held', num(L.held, (v) => { L.held = v === null ? 0 : Math.max(0, v); changed(); }))),
+        h('h4', { text: 'What one result is worth to the lab' }),
+        h('p', { class: 'hint', text: 'The lab stores the result\u2019s recovery value (the "Recovery" science in the result dialog) with bonuses, rounded: ×' + (1 + lab.surface) + ' if the lab is landed, ×' + (1 + lab.context) + ' if the result was made at the body the lab is at, and ×' + lab.home + ' if it is landed or splashed at the home world. Transmitting a result does not get these: its bonus comes from signal strength (Network tab, science).' }),
+        h('div', { class: 'row' }, field('Recovery value (science)', num(V.ref, (v) => { V.ref = v === null ? 0 : Math.max(0, v); changed(); })),
+          field('The lab is', select([['orbit', 'in space'], ['landed', 'landed'], ['splashed', 'splashed']], V.where, (x) => { V.where = x; changed(); })),
+          h('label', { class: 'chk' }, (() => { const i = h('input', { type: 'checkbox', checked: !!V.sameBody }); i.addEventListener('change', () => { V.sameBody = i.checked; changed(); }); return i; })(), ' result made at this body'),
+          h('label', { class: 'chk' }, (() => { const i = h('input', { type: 'checkbox', checked: !!V.atHome }); i.addEventListener('change', () => { V.atHome = i.checked; changed(); }); return i; })(), ' the body is the home world')),
+        (() => { const w = Lab.labValue(V.ref, { landed: V.where === 'landed', splashed: V.where === 'splashed', sameBody: V.sameBody, atHome: V.atHome }, lab);
+          return h('p', { text: 'The lab stores ' + w.data + ' Mits for this result' + (w.factors.length ? ' (' + w.factors.join(', ') + ')' : ' (no bonus)') + ': ' + (isFinite(w.fits) ? 'about ' + w.fits + ' like it fit in ' + lab.storage + ' Mits, ' : '') + 'and it pays ' + w.science + ' science once processed.' }); })(),
         r.ok ? h('div', {},
           h('p', { text: 'Science made in ' + L.days + ' days: ' + txt(r.science) + (r.capped ? ' (the lab fills up at ' + lab.cap + ': it stops there until you send it)' : '') + '. Data left: ' + txt(r.dataLeft) + ' Mits. At the start it makes ' + txt(r.startPerDay) + ' science per day.' }),
           h('p', { class: 'hint', text: 'The data halves every ' + txt(r.halfLifeDays) + ' days; the lab holds ' + lab.cap + ' science after ' + txt(r.daysToCap) + ' days. Charge for ' + L.days + ' days: ' + txt(r.ecPerDay * L.days) + ' units, so about ' + txt(r.ecPerDay / Lab.DAY) + ' per second to keep it running.' })) :

@@ -4,6 +4,11 @@ All notable changes to KSP CommNet Workbench. Versions follow [Semantic Versioni
 
 ## [Unreleased]
 
+### Added (RCS lever arms, lab bonuses)
+- **RCS thruster layout** (Maneuvers tab turning card, `Handling.handling().rcs.layout`): where every thruster sits and points (read from the part model files by a new reader of the game's `.mu` format, `scripts/mu.js`: it consumes the stock version 4 and 5 models to the last byte, except the particle-flame ones), the torque it makes about the centre of mass, the capacity per axis in each sense, the turning acceleration and turn times with RCS, the net push left over when the helping thrusters fire (thrusters on one side make the craft drift), and the push and residual torque per translation axis. Part variants respected (RCS block horns).
+- **Research lab: what a result is worth** (Career tab): the lab's own value of a result with the surface, same-body and home-world factors from the game (`UpdatePageLabValue`), the data it stores and the science it pays; transmitting gets no lab bonus (its bonus is the signal-strength one).
+- Retired parts that old crafts use now count in mass and price (tanks and passive parts; engines and decouplers are still reported missing).
+
 ### Added (craft builder)
 - **Builder tab** (`js/ui-builder.js`, `js/builder.js`, `js/builder-check.js`, `js/parts-data.js`, docs/builder.md): build a rocket (VAB) or plane (SPH) from the stock parts, see it in side, front and top views with the centres of mass, lift and thrust, and download a `.craft` for the game. Open a craft from the game, change it, save it. Live analysis (mass, price, delta-v by stage, thrust-to-weight, pitch and yaw stability, the turning moment of one-sided drag, thrust off the centre of mass, and for planes the stall speed, top speed, take-off run, glide and wheel position) with plain-language problems and automatic fixes: staging that reproduces the game's own for Kerbal X and Orbiter One, thrust limiters that balance the engines, tail fins. Mirror symmetry for planes. The part catalogue (516 parts including the game's retired ones) is generated from the game's configs; placement is checked on 465 real joints, and all 1.10+ crafts in the game's saves survive a read-and-write round trip. Not loaded in the game itself: say so if the game rejects a craft.
 

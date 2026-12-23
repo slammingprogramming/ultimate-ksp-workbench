@@ -166,6 +166,21 @@
 
   // ---- analysis -------------------------------------------------------------------------------------------------------------------------------------------------------------
   const KERBIN = { id: 'Kerbin', gm: 3.5316e12, radius: 600000, atmo: 70000 };
+  /** Retired parts (the catalogue's `dep` ones) that old crafts still use: teach Craft their mass, price and tank contents so mass and cost add up. Engines and decouplers are not
+   *  registered (their staging data is not in the catalogue), so a craft with one still reports it as missing from the game data. */
+  let retiredDone = false;
+  function registerRetired() {
+    if (retiredDone || !Craft.addParts) return;
+    retiredDone = true;
+    const map = {};
+    for (const d of Object.values(B.parts)) {
+      if (!d.dep || Craft.part(d.id)) continue;
+      if ((d.mod || []).some((m) => /^ModuleEngines|^ModuleDecouple|^ModuleAnchoredDecoupler|^ModuleRCS/.test(m))) continue;
+      map[d.id] = { id: d.id, title: d.t, cost: d.$, mass: d.m, tech: d.tech, cat: d.c, res: d.res, retired: 1 };
+    }
+    Craft.addParts(map);
+  }
+
   /** Report on a document. opts: body ({id, gm, radius}), gravity, speed (m/s for the air figures, default 100), alt (m, default 0), fuel (0..1). */
   function analyze(doc, opts) {
     opts = opts || {};
@@ -173,6 +188,7 @@
     if (!doc.parts.length) return out;
     const text = B.serialize(doc);
     let craft;
+    registerRetired();
     try { craft = Craft.parseCraft(text); } catch (e) { out.error = e.message; return out; }
     const missing = craft.parts.filter((p) => !p.db).map((p) => p.name);
     if (missing.length) out.warnings.push('Parts missing from the game data: ' + Array.from(new Set(missing)).join(', '));

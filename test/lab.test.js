@@ -27,3 +27,14 @@ test('run: science = multiplier x data x (1 - e^-kt); the cap stops it; no scien
   assert.equal(Lab.run({ data: 750, levels: [3], days: 10, held: 500 }).science, 0);
   assert.ok(Lab.run({ data: 750, levels: [5] }).halfLifeDays < Lab.run({ data: 750, levels: [0] }).halfLifeDays);
 });
+
+test('lab value of a result: surface, context and home-world factors, rounded (ExperimentResultDialogPage)', () => {
+  const lab = Lab.part();
+  assert.equal(Lab.labValue(10, { landed: true, sameBody: true }).data, Math.round(10 * 1.1 * 1.25));
+  assert.equal(Lab.labValue(10, {}).data, 10);
+  assert.equal(Lab.labValue(10, { landed: true, atHome: true, sameBody: true }).data, Math.round(10 * 1.1 * 1.25 * 0.1));
+  assert.equal(Lab.labValue(10, { splashed: true, atHome: true }).data, 1);
+  assert.equal(Lab.labValue(10, { atHome: true }).data, 10, 'in orbit around home there is no home factor');
+  assert.equal(Lab.labValue(7, {}).science, 7 * lab.mult);
+  assert.equal(Lab.labValue(10, {}).fits, Math.floor(lab.storage / 10));
+});

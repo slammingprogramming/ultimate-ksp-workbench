@@ -131,6 +131,29 @@ function intakeAxis(cfgFile, transformName) {
   return null;
 }
 
+
+/** Where a part's RCS thrusters are and which way they push, read from its model file (js/mu.js reads the hierarchy as the game's loader does): every transform named
+ *  `thrusterTransformName` (ModuleRCS.FindThrusters), its position in the part frame (model units x scale x rescaleFactor) and the direction the thrust acts on the vessel,
+ *  which is minus the transform's up (minus its forward with `useZaxis`: ModuleRCS.GetPotentialTorque). Returns [{ pos, dir }] or null. */
+const MU = require('./mu.js');
+function rcsThrusters(cfgFile, partNode, name, useZ) {
+  const dir = path.dirname(cfgFile);
+  let mus; try { mus = fs.readdirSync(dir).filter((x) => /\.mu$/i.test(x)); } catch (e) { return null; }
+  const mesh = kv(partNode, 'mesh');
+  const order = mesh ? mus.filter((x) => x.toLowerCase() === String(mesh).toLowerCase()).concat(mus.filter((x) => x.toLowerCase() !== String(mesh).toLowerCase())) : mus;
+  const fac = (num(kv(partNode, 'rescaleFactor'), 1.25)) * num(kv(partNode, 'scale'), 1);
+  for (const m of order) {
+    let model; try { model = MU.parseMu(fs.readFileSync(path.join(dir, m))); } catch (e) { continue; }
+    const hits = MU.flatten(model).filter((t) => t.name === name);
+    if (!hits.length) continue;
+    return hits.map((t) => {
+      const up = MU.qrot(t.rot, useZ ? [0, 0, 1] : [0, 1, 0]);
+      const r3 = (v, k) => v.map((x) => Math.round(x * k) / k + 0);
+      return { pos: r3(t.pos.map((x) => x * fac), 10000), dir: r3(up.map((x) => -x), 1000), path: t.path };
+    });
+  }
+  return null;
+}
 const parts = {};
 const vec = (s) => String(s).split(',').map(Number);
 const bool = (v, d) => (v === undefined ? d : /^true$/i.test(v));
@@ -157,7 +180,7 @@ for (const f of files) {
     }
     const bl = num(kv(n, 'bodyLiftMultiplier'));
     if (bl !== undefined) rec.bodyLift = bl;
-    let chute = null, rw = null, lab = null, cargo = null, inv = null; const alts = [];
+    let chute = null, rw = null, lab = null, cargo = null, inv = null; const alts = [], rcsGeo = [];
     const lifts = [], intakes = [], jets = [], rotors = [], wheels = [], docks = [], servos = [], susp = [], steer = [], brakes = [];
     for (const m of kids(n, 'MODULE')) {
       const mn = kv(m, 'name');
@@ -196,6 +219,21 @@ for (const f of files) {
         // charge per second at full output of the engine mode (or rotor) it is tied to; the game scales it by the engine's normalised output (throttle)
         const r = kids(m, 'RESOURCE').find((x) => kv(x, 'name') === 'ElectricCharge');
         if (r) alts.push({ mode: kv(m, 'engineName') || '', rate: num(kv(r, 'rate'), 0), rotor: bool(kv(m, 'roboticRotorMode'), false) ? 1 : undefined });
+      } else if (mn === 'ModuleRCS' || mn === 'ModuleRCSFX') {
+        const flag = (k) => (bool(kv(m, k), true) ? 1 : 0);
+        const th = rcsThrusters(f, n, kv(m, 'thrusterTransformName') || 'RCSthruster', bool(kv(m, 'useZaxis'), false));
+        if (th) {
+          // part variants switch game objects on and off (the RCS block's angled and orthogonal horns): a thruster counts when no object on its path is switched off; the first variant is the default
+          const pv = kids(n, 'MODULE').find((q) => kv(q, 'name') === 'ModulePartVariants'), vs = pv ? kids(pv, 'VARIANT') : [], variants = {};
+          for (const v of vs) {
+            const go = kid(v, 'GAMEOBJECTS'), off = new Set(go ? go.vals.filter((e) => /^false$/i.test(e[1])).map((e) => e[0]) : []);
+            variants[kv(v, 'name')] = th.map((t, k) => (t.path.split('/').some((seg) => off.has(seg)) ? -1 : k)).filter((k) => k >= 0);
+          }
+          const first = pv ? (kv(pv, 'baseVariant') || (vs.length ? kv(vs[0], 'name') : null)) : null;
+          const g = { power: num(kv(m, 'thrusterPower'), 1), thrusters: th.map((t) => ({ pos: t.pos, dir: t.dir })), pitch: flag('enablePitch'), yaw: flag('enableYaw'), roll: flag('enableRoll'), x: flag('enableX'), y: flag('enableY'), z: flag('enableZ'), shielded: bool(kv(m, 'shieldedCanThrust'), false) ? 1 : undefined };
+          if (first && Object.keys(variants).length) { g.base = first; g.variants = variants; }
+          rcsGeo.push(g);
+        }
       } else if (mn === 'ModuleReactionWheel') {
         // torque in kN m about each axis and the charge it draws at full use; a part with several wheels adds them
         const ec = kids(m, 'RESOURCE').filter((r) => kv(r, 'name') === 'ElectricCharge').map((r) => num(kv(r, 'rate'), 0))[0] || 0;
@@ -271,6 +309,7 @@ for (const f of files) {
     if (intakes.length) rec.intake = intakes;
     if (chute) rec.chute = chute;
     if (rw) rec.rw = rw;
+    if (rcsGeo.length) rec.rcsG = rcsGeo;
     if (cargo) rec.cargo = cargo;
     if (inv) rec.inv = inv;
     if (lab) rec.lab = lab;

@@ -40,6 +40,56 @@
     return out;
   }
 
+  /** The RCS thrusters of a craft: where each one is and which way it pushes (js/flight-data.js `rcsG`, read from the part models; the force on the craft is thrusterPower x the limiter
+   *  along minus the thruster's up, ModuleRCS.GetPotentialTorque). Torque of a thruster = (its position - the centre of mass) x its force. For each rotation axis the capacity is the
+   *  sum of the thrusters' torque components in that sense (a thruster fires for a command only when its torque helps), and `leak` is the net force left over when exactly those
+   *  thrusters fire: zero for a balanced layout, large when the thrusters sit all on one side (the craft then drifts as it turns). Same for the three translation axes with the net torque
+   *  they leave. Returns null when the craft has no RCS part with a model. */
+  function rcsLayout(model, fuel, limiter) {
+    const cm = Aero.ready(model, fuel).cm, pct = (limiter === undefined ? 100 : limiter) / 100;
+    const axes = { pitch: model.r, yaw: model.u, roll: model.f }, lin = { right: model.r, up: model.u, forward: model.f };
+    const th = [];
+    for (const e of model.parts) {
+      const groups = e.fd && e.fd.rcsG;
+      if (!groups) continue;
+      const mod = (e.p.extra || []).find((x) => x.name === 'ModulePartVariants');
+      const mir = e.p.mir || [1, 1, 1];
+      for (const g of groups) {
+        let use = g.thrusters.map((t, k) => k);
+        const v = mod && mod.selectedVariant ? mod.selectedVariant : g.base;
+        if (g.variants && v && g.variants[v]) use = g.variants[v];
+        for (const k of use) {
+          const t = g.thrusters[k];
+          const lp = [t.pos[0] * mir[0], t.pos[1] * mir[1], t.pos[2] * mir[2]], ld = [t.dir[0] * mir[0], t.dir[1] * mir[1], t.dir[2] * mir[2]];
+          const pos = Aero.add(e.pos, Aero.rot(e.q, lp)), dir = Aero.rot(e.q, ld), F = Aero.mul(dir, g.power * pct);
+          th.push({ part: e.id, index: e.i, pos: pos, dir: dir, force: F, power: g.power * pct, arm: Aero.sub(pos, cm), enable: { pitch: g.pitch, yaw: g.yaw, roll: g.roll, x: g.x, y: g.y, z: g.z } });
+        }
+      }
+    }
+    if (!th.length) return null;
+    for (const t of th) t.torque = Aero.cross(t.arm, t.force);
+    const total = th.reduce((s, t) => s + t.power, 0);
+    const rot = {}, trans = {};
+    for (const k of Object.keys(axes)) {
+      rot[k] = { plus: 0, minus: 0, leakPlus: 0, leakMinus: 0 };
+      for (const sgn of [1, -1]) {
+        let tq = 0, F = [0, 0, 0];
+        for (const t of th) { if (!t.enable[k]) continue; const c = sgn * Aero.dot(t.torque, axes[k]); if (c > 1e-9) { tq += c; F = Aero.add(F, t.force); } }
+        rot[k][sgn > 0 ? 'plus' : 'minus'] = tq; rot[k][sgn > 0 ? 'leakPlus' : 'leakMinus'] = Aero.len ? Aero.len(F) : Math.hypot(F[0], F[1], F[2]);
+      }
+    }
+    const flag = { right: 'x', up: 'y', forward: 'z' };
+    for (const k of Object.keys(lin)) {
+      trans[k] = { plus: 0, minus: 0, twistPlus: 0, twistMinus: 0 };
+      for (const sgn of [1, -1]) {
+        let f = 0, M = [0, 0, 0];
+        for (const t of th) { if (!t.enable[flag[k]]) continue; const c = sgn * Aero.dot(t.force, lin[k]); if (c > 1e-9) { f += c; M = Aero.add(M, t.torque); } }
+        trans[k][sgn > 0 ? 'plus' : 'minus'] = f; trans[k][sgn > 0 ? 'twistPlus' : 'twistMinus'] = Math.hypot(M[0], M[1], M[2]);
+      }
+    }
+    return { thrusters: th.length, parts: new Set(th.map((t) => t.index)).size, total: total, rot: rot, trans: trans, cm: cm };
+  }
+
   /** Handling of a parsed craft. opts: fuel (propellant fraction for the moments, default 1 = as saved full), the angles to time (default 45, 90, 180). Returns { ok, mass, dry, wheels: { pitch, yaw, roll (kN m), ec (charge per second at full use), parts },
    *  inertia { pitch, yaw, roll (t m^2) } at that fuel, accel { pitch, yaw, roll (deg/s^2) } or null for an axis with no torque, turns [{ angle, pitch, yaw, roll (s), peak (deg/s) of pitch }], rcs { monoUnits, monoMass, isp, dv, sources } } */
   function handling(craft, opts) {
@@ -57,6 +107,17 @@
       row.peak = accel.pitch ? Math.sqrt(ang * accel.pitch) : null;
       return row;
     });
+    // RCS: where the thrusters are, the torque they can make about each axis, and what that turns the craft at
+    const layout = rcsLayout(model, fuel, opts.rcsLimiter);
+    if (layout) {
+      layout.accel = {}; layout.turns = []; layout.flowFull = 0;
+      for (const k of ['pitch', 'yaw', 'roll']) {
+        const r = layout.rot[k];
+        r.accelPlus = I[k] > 0 ? (r.plus / I[k]) * DEG : 0; r.accelMinus = I[k] > 0 ? (r.minus / I[k]) * DEG : 0;
+        layout.accel[k] = Math.min(r.accelPlus, r.accelMinus) || null;                      // a turn needs both senses: the weaker one sets the time
+      }
+      layout.turns = (opts.angles || [45, 90, 180]).map((ang) => { const row = { angle: ang }; for (const k of ['pitch', 'yaw', 'roll']) row[k] = layout.accel[k] ? 2 * Math.sqrt(ang / layout.accel[k]) : null; return row; });
+    }
     // RCS: propellant and delta-v
     let units = 0; const sources = [];
     let isp = 0, ispW = 0;
@@ -75,7 +136,7 @@
     for (const e of model.parts) { const al = e.fd && e.fd.alt; if (al) { const eng = al.filter((x) => !x.rotor); if (eng.length) { altFull += Math.max.apply(null, eng.map((x) => x.rate)); altParts++; } } }
     const draw = wheels.ec;
     const power = { stored: stored, wheelsDraw: draw, alternatorsFull: altFull, alternatorParts: altParts, minutesOnBatteries: draw > 0 ? stored / draw / 60 : null, throttleToCover: draw > 0 && altFull > 0 ? Math.min(1, draw / altFull) : null };
-    return { ok: true, mass: mp.mass, wheels: wheels, inertia: I, accel: accel, turns: turns, power: power, rcs: { monoUnits: units, monoMass: monoMass, isp: ispUse, dv: dv, sources: sources, thrusters: ispW } };
+    return { ok: true, mass: mp.mass, wheels: wheels, inertia: I, accel: accel, turns: turns, power: power, rcs: { monoUnits: units, monoMass: monoMass, isp: ispUse, dv: dv, sources: sources, thrusters: ispW, layout: layout } };
   }
 
   return { handling: handling };

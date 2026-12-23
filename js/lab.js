@@ -43,5 +43,24 @@
     };
   }
 
-  return { part: part, scientists: scientists, decay: decay, run: run, DAY: DAY };
+  /** What one experiment result is worth to the lab (ExperimentResultDialogPage.UpdatePageLabValue, read with tools/ildump). `ref` is the result's recovery value in science points
+   *  (dataAmount / dataScale x subjectValue x the career's science gain: the "Recovery" figure in the result dialog). The lab's data for it:
+   *  x (1 + surface) when the vessel with the lab is landed, x (1 + context) when the result was made at the body the vessel is at (its subject name contains the body's name),
+   *  x home when landed or splashed at the home world (a lab at Kerbin gives a tenth), then rounded to a whole number. Without a lab aboard it stays `ref`.
+   *  where = { landed, splashed, sameBody, atHome }. Transmitting gets no lab bonus: the transmission bonus in that dialog is the signal-strength one (Career tab, science), capped at the result's value.
+   *  Returns { data (units the lab stores, against its storage), science (what it pays out: data x the lab's multiplier, before the decay over time and the cap), factors }. */
+  function labValue(ref, where, lab) {
+    lab = lab || part();
+    where = where || {};
+    if (!lab) return null;
+    let v = Math.max(0, ref || 0);
+    const factors = [];
+    if (where.landed) { v *= 1 + lab.surface; factors.push('landed ×' + (1 + lab.surface)); }
+    if (where.sameBody) { v *= 1 + lab.context; factors.push('same body ×' + (1 + lab.context)); }
+    if ((where.landed || where.splashed) && where.atHome) { v *= lab.home; factors.push('home world ×' + lab.home); }
+    v = Math.round(v);
+    return { data: v, science: v * lab.mult, factors: factors, fits: v > 0 ? Math.floor(lab.storage / v) : Infinity };
+  }
+
+  return { part: part, scientists: scientists, decay: decay, run: run, labValue: labValue, DAY: DAY };
 });

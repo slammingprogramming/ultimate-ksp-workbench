@@ -53,3 +53,26 @@ test('alternators: the rates come from the part files and the charge budget adds
   assert.equal(p.alternatorsFull, 7);
   assert.ok(Math.abs(p.throttleToCover - 0.45 / 7) < 1e-9);
 });
+
+test('RCS layout: the Mk1-3 pod\'s eight thrusters give 0.9 m x 4 x 1 kN of roll, balanced; pitch about a far centre of mass leaves a net push', () => {
+  const B = require('../js/builder.js');
+  const doc = B.newDoc({ type: 'VAB' });
+  const pod = B.addRoot(doc, 'mk1-3pod');
+  B.addStack(doc, pod, 'fuelTank');B.addStack(doc, doc.parts.length - 1, 'fuelTank');B.addStack(doc, doc.parts.length - 1, 'fuelTank');
+  const r = H.handling(Craft.parseCraft(B.serialize(doc)), {});
+  const L = r.rcs.layout;
+  assert.ok(L, 'the pod has thrusters in its model');
+  assert.equal(L.thrusters, 8); assert.equal(L.parts, 1);
+  assert.ok(Math.abs(L.rot.roll.plus - 3.6) < 0.05 && Math.abs(L.rot.roll.minus - 3.6) < 0.05, 'roll ' + L.rot.roll.plus);
+  assert.ok(Math.max(L.rot.roll.leakPlus, L.rot.roll.leakMinus) < 1e-6, 'roll is a balanced couple');
+  assert.ok(L.rot.pitch.plus > L.rot.roll.plus, 'the long arm to the centre of mass gives pitch far more torque');
+  assert.ok(L.rot.pitch.leakPlus > 1.5, 'both thrusters on the same side fire, so the pod is pushed sideways as well');
+  assert.ok(L.trans.right.plus > 0 && L.trans.up.plus > 0 && L.trans.forward.plus === 0, 'the pod pushes sideways only, never along the craft');
+  assert.ok(L.accel.roll > 0 && L.accel.pitch > 0);
+});
+
+test('RCS block variants: the default Angled block has 4 thrusters in use, the orthogonal ones 4 to 5', () => {
+  const g = FD.parts.RCSBlock_v2.rcsG[0];
+  assert.equal(g.base, 'Angled');
+  assert.deepEqual([g.variants.Angled.length, g.variants['4Horn'].length, g.variants['5Horn'].length, g.variants['2Horn'].length], [4, 4, 5, 2]);
+});

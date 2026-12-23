@@ -104,6 +104,24 @@
         rows.length ? table(['Stage', 'Delta-v', 'Burn time', 'Thrust (vac)', 'Mass', 'Thrust/weight'], rows) : null);
     }
 
+    /** The RCS thrusters of the craft: torque about each axis from where the thrusters actually sit, the push left over when they fire for a turn, and the time to turn with them. */
+    function rcsBlock(r, dps, sec) {
+      const L = r.rcs.layout;
+      if (!L) return h('p', { class: 'hint', text: 'No RCS thrusters on this craft (the part models list where each one sits; none found).' });
+      const kn = (v) => (v < 10 ? v.toFixed(2) : v.toFixed(1));
+      const axisRows = ['pitch', 'yaw', 'roll'].map((k) => {
+        const q = L.rot[k], leak = Math.max(q.leakPlus, q.leakMinus);
+        return { cells: [k[0].toUpperCase() + k.slice(1), kn(q.plus) + ' / ' + kn(q.minus) + ' kN m', dps(L.accel[k]), leak < 0.005 ? 'none' : kn(leak) + ' kN of net push (' + Math.round((leak / L.total) * 100) + '% of every thruster at full)'] };
+      });
+      const tr = ['right', 'up', 'forward'].map((k) => { const q = L.trans[k]; return { cells: [k === 'right' ? 'Sideways (left/right)' : k === 'up' ? 'Up/down' : 'Forward/back', kn(q.plus) + ' / ' + kn(q.minus) + ' kN', Math.max(q.twistPlus, q.twistMinus) < 0.005 ? 'none' : kn(Math.max(q.twistPlus, q.twistMinus)) + ' kN m of turning torque'] }; });
+      return h('div', {},
+        h('h3', { text: 'RCS: ' + L.thrusters + ' thruster' + (L.thrusters === 1 ? '' : 's') + ' on ' + L.parts + ' part' + (L.parts === 1 ? '' : 's') }),
+        h('p', { class: 'hint', text: 'Each thruster pushes the craft along the opposite of its nozzle direction with its rated thrust, at its place in the craft; its torque is that force times its distance from the centre of mass (' + (L.cm.map((x) => x.toFixed(2)).join(', ')) + ' m in the craft frame), read from the part models. Capacity is the sum over the thrusters that help the turn, in the two senses. "Leaves over" is the push that remains when exactly those thrusters fire: thrusters all on one side make the craft drift as it turns.' }),
+        table(['Turn about', 'Torque (+ / −)', 'Turning acceleration', 'Leaves over'], axisRows),
+        table(['Push along', 'Force (+ / −)', 'Turning torque it leaves'], tr),
+        L.turns && L.turns.length ? table(['Turn', 'Pitch', 'Yaw', 'Roll'], L.turns.map((t) => ({ cells: [t.angle + '° with RCS', sec(t.pitch), sec(t.yaw), sec(t.roll)] }))) : null);
+    }
+
     function turnCard(s) {
       const bb = s.burn, entry = (App.state.flight.crafts || []).find((c) => c.id === bb.craft) || null;
       const head = [h('h2', { text: 'Turning in space (reaction wheels and RCS)' }),
@@ -121,6 +139,7 @@
         table(['Turn', 'Pitch', 'Yaw', 'Roll'], r.turns.map((t) => ({ cells: [t.angle + '°', sec(t.pitch), sec(t.yaw), sec(t.roll)] }))),
         h('p', { text: 'Charge: ' + r.power.stored.toFixed(0) + ' units stored; the wheels draw up to ' + r.power.wheelsDraw.toFixed(2) + ' per second' + (r.power.minutesOnBatteries !== null ? ' (' + (r.power.minutesOnBatteries < 600 ? r.power.minutesOnBatteries.toFixed(0) + ' min' : '10 h and more') + ' of full use on the batteries alone)' : '') +
           '. ' + (r.power.alternatorParts ? r.power.alternatorParts + ' engine' + (r.power.alternatorParts === 1 ? '' : 's') + ' with alternators make up to ' + r.power.alternatorsFull.toFixed(1) + ' per second at full throttle (in proportion to the throttle)' + (r.power.throttleToCover !== null ? '; ' + Math.round(r.power.throttleToCover * 100) + ' % throttle covers the wheels.' : '.') : 'No engine with an alternator.') }),
+        rcsBlock(r, dps, sec),
         h('p', { class: 'hint', text: r.rcs.monoUnits > 0 ? 'Monopropellant on board: ' + r.rcs.monoUnits.toFixed(0) + ' units (' + (r.rcs.monoMass * 1000).toFixed(0) + ' kg), worth ' + r.rcs.dv.toFixed(1) + ' m/s of RCS delta-v at ' + r.rcs.isp + ' s.' : 'No monopropellant on board.' }));
     }
 
