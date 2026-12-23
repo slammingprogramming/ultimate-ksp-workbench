@@ -70,6 +70,17 @@ function readMaterial4(r) {
   }
 }
 
+/** The older material block (PartReader.ReadMaterial, files before version 4): a name, a shader number 1-16 and then that shader's fields in a fixed order:
+ *  T = a texture (int index, 2 floats scale, 2 floats offset), C = a colour (4 floats), F = a float. */
+const OLD_SHADERS = [null, 'T', 'TCF', 'TT', 'TTCF', 'TTC', 'TCFTC', 'TTCFTC', 'TF', 'TTF', 'T', 'TFCF', 'TC', 'TC', 'TCF', 'TCF', 'TTTFF'];
+function readMaterialOld(r) {
+  r.str();
+  const id = r.int();
+  const lay = OLD_SHADERS[id];
+  if (lay === undefined || lay === null) throw new Error('unknown shader number ' + id);
+  for (const c of lay) { if (c === 'T') { r.int(); r.skip(16); } else if (c === 'C') r.skip(16); else r.skip(4); }
+}
+
 /** The particle emitter block (entry 31): ReadParticles. */
 function readParticles(r) {
   // Layout (read from PartReader.ReadParticles): 1 bool + 14 floats..., then a colour animation of 5 colours, so a fixed block of
@@ -79,6 +90,9 @@ function readParticles(r) {
 
 function readChild(r, version, depth) {
   const node = { name: r.str(), pos: r.floats(3), rot: r.floats(4), scale: r.floats(3), children: [], colliders: [] };
+  // files of version 0-2 carry one more float after the scale in every transform. The game's ReadChild has no such read (those files are leftovers it would not load), but skipping it
+  // makes all 101 stock files of those versions read to the last byte, so it is part of the format
+  if (version <= 2) r.skip(4);
   for (;;) {
     if (r.o >= r.b.length) return node;
     const t = r.int();
@@ -97,14 +111,14 @@ function readChild(r, version, depth) {
       case 28: { r.bool(); const size = r.floats(3); node.colliders.push({ kind: 'box', size: size, center: r.floats(3) }); break; }
       case 29: r.skip(4 * (3 + 3 + 3 + 5 + 5)); break;     // wheel collider: mass, radius, travel, centre, spring, damper, target, two friction curves
       case 7: readMesh(r); break;
-      case 8: { r.bool(); r.bool(); const n = r.int(); for (let i = 0; i < n; i++) r.int(); break; }
+      case 8: { if (version >= 1) { r.bool(); r.bool(); } const n = r.int(); for (let i = 0; i < n; i++) r.int(); break; }   // version 0 has no shadow flags
       case 9: {
         const n = r.int(); for (let i = 0; i < n; i++) r.int();
         r.skip(24); r.int(); r.bool();
         const nb = r.int(); for (let i = 0; i < nb; i++) r.str();
         readMesh(r); break;
       }
-      case 10: { const n = r.int(); for (let i = 0; i < n; i++) readMaterial4(r); break; }
+      case 10: { const n = r.int(); for (let i = 0; i < n; i++) (version >= 4 ? readMaterial4 : readMaterialOld)(r); break; }
       case 12: { const n = r.int(); for (let i = 0; i < n; i++) { r.str(); r.int(); } break; }
       case 23: { r.int(); r.f(); r.f(); r.skip(16); r.int(); if (version >= 2) r.f(); break; }
       case 24: r.str(); r.int(); break;

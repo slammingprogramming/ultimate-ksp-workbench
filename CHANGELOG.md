@@ -18,6 +18,7 @@ The project is now called **Ultimate KSP Workbench** (it was KSP CommNet Workben
 - **Delta-v where you are** (Builder): the Analysis shows vacuum, sea-level and "here" figures for a chosen world and altitude, and the stage table has vacuum, sea level and here columns with Isp and thrust-to-weight at that pressure, as the game's own readout does (engine Isp read from each part's curve).
 - **Parachute heat** (Aircraft tab, `js/chute.js`): the game's safe / risky / unsafe deployment verdict from the canopy's shock temperature, with the fastest safe and risky speeds.
 - **Science storage rules** (Maneuvers tab): capacity, repeats, reach and in-flight transfer rules of every data container on a craft. SAS: documented that it is torque-limited (no separate turn-rate cap).
+- **Model files of versions 0 to 3** are read by `scripts/mu.js` (older material block, version-0 renderer, the extra transform float): all stock models of versions 0 to 5 read to the last byte except 21 particle-effect files.
 - **Module Manager path selectors**: `@PART[x]/MODULE[y] { ... }` and `@MODULE[x]/key = v`.
 - **From a save**: kerbals with their flight logs, asteroids and comets (the real mass once the object was loaded in the game, otherwise flagged unknown), science collected per world. Optimisers: trim the fuel to a target delta-v (bisection on the tank fill) and slide the main wings until a plane is stable with a healthy margin.
 

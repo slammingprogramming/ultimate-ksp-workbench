@@ -43,3 +43,30 @@ test('the root\'s own position is ignored (an authoring offset), its children ar
   assert.equal(t.length, 8);
   assert.ok(t.every((x) => Math.abs(x.pos[0]) < 1.01 && Math.abs(x.pos[2]) < 1.01), 'thrusters sit within a metre of the pod\'s axis');
 });
+
+test('older model versions: the extra transform float of versions 0-2, the older material block, no shadow flags in version 0', () => {
+  const Mu = require('../scripts/mu.js');
+  const str = (s) => Buffer.concat([Buffer.from([s.length]), Buffer.from(s, 'latin1')]);
+  const i32 = (n) => { const b = Buffer.alloc(4); b.writeInt32LE(n); return b; };
+  const f32 = (...v) => { const b = Buffer.alloc(4 * v.length); v.forEach((x, k) => b.writeFloatLE(x, 4 * k)); return b; };
+  const build = (version) => Buffer.concat([i32(76543), i32(version), str('m'), str('m'), f32(0, 0, 0, 0, 0, 0, 1, 1, 1, 1), version <= 2 ? f32(1) : Buffer.alloc(0),
+    // a renderer (type 8) with one material slot, then a materials block (type 10) with one old-style "Diffuse" material
+    i32(8), version >= 1 ? Buffer.from([1, 1]) : Buffer.alloc(0), i32(1), i32(0),
+    i32(10), i32(1), version >= 4 ? Buffer.alloc(0) : Buffer.concat([str('mat'), i32(1), i32(0), f32(1, 1, 0, 0)]), i32(1)]);
+  for (const v of [0, 1, 2, 3]) {
+    const buf = build(v), r = Mu.parseMu(buf);
+    assert.equal(r.version, v);
+    assert.equal(r.end, buf.length, 'version ' + v + ' is read to the last byte');
+  }
+});
+
+test('every stock model of versions 0 to 5 is read to the last byte except those with particle emitters', { skip: !have }, () => {
+  const walk = (d, out) => { for (const e of fs.readdirSync(d, { withFileTypes: true })) { const p = path.join(d, e.name); if (e.isDirectory()) walk(p, out); else if (/\.mu$/.test(e.name)) out.push(p); } return out; };
+  const files = walk(path.join(KSP, 'GameData/Squad'), []);
+  let bad = [];
+  for (const f of files) {
+    const b = fs.readFileSync(f);
+    try { const r = MU.parseMu(b); if (r.end !== b.length) bad.push(path.basename(f) + ' short'); } catch (e) { if (!/particle emitters/.test(e.message)) bad.push(path.basename(f) + ': ' + e.message); }
+  }
+  assert.deepEqual(bad, []);
+});
