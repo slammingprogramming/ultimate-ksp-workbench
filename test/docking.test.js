@@ -71,3 +71,13 @@ test('docking: the faces bump, and the best magnet strength and closing speed ca
   const hv = Dk.optimize(a, heavy, heavy, {});
   assert.ok(hv.best.share >= o.best.share && hv.bySpeed.length === 7);
 });
+
+test('the claw is not a docking port and captures by range, facing and speed from the part file', () => {
+  assert.equal(Dk.spec('smallClaw'), null);
+  const g = Dk.grappleSpec('smallClaw');
+  assert.deepEqual([g.captureRange, g.captureMinFwdDot, g.captureMaxRvel], [0.1, 0.733, 1]);
+  assert.ok(Dk.grapple('smallClaw', { dist: 0.05, angle: 20, speed: 0.5 }).ok);
+  assert.ok(!Dk.grapple('smallClaw', { dist: 0.05, angle: 50, speed: 0.5 }).ok, '50 degrees off the axis is past arccos 0.733');
+  assert.ok(!Dk.grapple('smallClaw', { dist: 0.05, angle: 0, speed: 1.5 }).ok);
+  assert.equal(Dk.grapple('mk1pod_v2', {}), null);
+});

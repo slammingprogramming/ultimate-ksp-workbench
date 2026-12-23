@@ -271,6 +271,11 @@ for (const f of files) {
         if (kv(m, 'canRotate') !== undefined) d.rotate = bool(kv(m, 'canRotate'), false) ? 1 : 0;
         if (kv(m, 'maxMotorOutput') !== undefined) d.motor = num(kv(m, 'maxMotorOutput'));
         docks.push(d);
+      } else if (mn === 'ModuleGrappleNode') {
+        // the claw: it captures anything inside captureRange (m) that it faces within captureMinFwdDot and that moves slower than captureMaxRvel (m/s); the node type is only a label here
+        const d = { type: kv(m, 'nodeType') || 'size1', grapple: 1 };
+        for (const k of ['captureRange', 'captureMinFwdDot', 'captureMaxRvel']) if (kv(m, k) !== undefined) d[k] = num(kv(m, k));
+        docks.push(d);
       } else if (mn === 'ModuleRoboticServoHinge' || mn === 'ModuleRoboticServoPiston' || mn === 'ModuleRoboticRotationServo') {
         const two = (k) => (kv(m, k) || '').split(',').map(Number).filter((x) => isFinite(x));
         servos.push({ kind: mn === 'ModuleRoboticServoHinge' ? 'hinge' : mn === 'ModuleRoboticServoPiston' ? 'piston' : 'rotation', motor: num(kv(m, 'maxMotorOutput')), tv: two('traverseVelocityLimits'),

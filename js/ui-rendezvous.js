@@ -111,12 +111,30 @@
       };
       const numIn = (key, label, size) => { const i = h('input', { type: 'text', value: String(D[key]), size: size || 6, 'aria-label': label, spellcheck: 'false' }); i.addEventListener('change', () => { const v = parseFloat(i.value); if (isFinite(v)) D[key] = v; changed2(); }); return i; };
       const a = Dk.spec(D.a), b = Dk.spec(D.b);
+      // the claws (Advanced Grabbing Unit, Klaw): capture of an asteroid or a vessel by range, facing and speed
+      const claw = D.claw || (D.claw = { id: 'smallClaw', dist: 0.05, angle: 10, speed: 0.4 });
+      const clawIds = CD.parts.filter((p) => Dk.grappleSpec(p.id)).map((p) => [p.id, p.title]);
+      const clawCard = (() => {
+        if (!clawIds.length) return null;
+        if (!clawIds.some((o) => o[0] === claw.id)) claw.id = clawIds[0][0];
+        const sel = h('select', { 'aria-label': 'Claw part' }, clawIds.map((o) => h('option', { value: o[0], text: o[1] })));
+        sel.value = claw.id;
+        sel.addEventListener('change', () => { claw.id = sel.value; changed2(); });
+        const ni = (key, label) => { const i = h('input', { type: 'text', value: String(claw[key]), size: 5, 'aria-label': label, spellcheck: 'false' }); i.addEventListener('change', () => { const v = parseFloat(i.value); if (isFinite(v) && v >= 0) claw[key] = v; changed2(); }); return i; };
+        const g = Dk.grapple(claw.id, claw);
+        return h('div', { class: 'card' }, h('h3', { text: 'Claw (grapple): ' + (g.ok ? 'it closes' : 'it does not close yet') }),
+          h('p', { class: 'hint', text: 'The claw has no magnets. The game closes it on a target that is inside the capture range of its node, within the facing angle and slower than the speed limit (ModuleGrappleNode). Asteroids and comets can be grabbed; their masses are made up when one appears, so the mass of the catch is read in the game.' }),
+          h('div', { class: 'row' }, field('Claw', sel), field('Distance m', ni('dist', 'Distance to the grab point')), field('Angle off the axis °', ni('angle', 'Angle off the claw axis')), field('Relative speed m/s', ni('speed', 'Relative speed to the target'))),
+          table(['Check', 'Value', 'Limit', 'Pass'], g.checks.map((x) => ({ cells: [x.name, (typeof x.value === 'number' ? x.value.toFixed(3) : x.value) + (x.unit ? ' ' + x.unit : ''), x.limit.toFixed(3) + (x.unit ? ' ' + x.unit : ''), x.ok ? 'yes' : 'no'] }))),
+          h('p', { text: 'It closes inside ' + (g.tolerances.lateral * 100).toFixed(0) + ' cm, within ' + g.tolerances.angle.toFixed(1) + '° of its axis, at up to ' + g.tolerances.speed + ' m/s.' }));
+      })();
       const parts = [h('div', { class: 'card' }, h('h3', { text: 'Docking ports' }),
         h('p', { class: 'hint', text: 'The rules of the game for ports (ModuleDockingNode): two ports mate when their sizes are equal; the magnets act inside 0.5 m and 45° of facing; the port captures inside 6 cm, within 3.6° and at 0.3 m/s or less. Pick the two ports, the masses and the state of the final approach.' }),
         h('div', { class: 'row' }, ...side('a', 'mA', 'craftA', 'Chaser'), ...side('b', 'mB', 'craftB', 'Target')),
         h('div', { class: 'row' }, field('Gap between the nodes m', numIn('lateral', 'Distance between the port nodes', 6)), field('Angle off square °', numIn('angle', 'Angle between the ports', 5)), field('Roll error °', numIn('roll', 'Roll error', 5)),
           field('Relative speed m/s', numIn('speed', 'Relative speed', 5)), field('Closing speed at 0.5 m m/s', numIn('closing', 'Closing speed', 5)),
           field('Magnet strength % (0 to 200)', numIn('tweak', 'Magnet strength of the chaser port, the Docking Acquire Force slider', 5))))];
+      if (clawCard) parts.push(clawCard);
       if (!a || !b) { dockBox.replaceChildren(...parts); return; }
       const c = Dk.contact(a, b, { dist: D.lateral, angle: D.angle, roll: D.roll, speed: D.speed });
       const tol = Dk.tolerances(a);

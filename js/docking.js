@@ -28,7 +28,7 @@
   function spec(id) {
     const fd = FD.parts[id];
     const d = fd && fd.dock && fd.dock[0];
-    if (!d) return null;
+    if (!d || d.grapple) return null;                   // a claw is not a port: no magnets, no mating
     const out = Object.assign({}, DEFAULTS);
     for (const k of Object.keys(DEFAULTS)) if (d[k] !== undefined) out[k] = d[k];
     out.type = d.type || 'size1'; out.id = id; out.rotates = !!d.rotate; out.motor = d.motor || 0;
@@ -81,6 +81,21 @@
     ];
     if (a.captureMinRollDot > NEG / 2) capture.push(row('Roll dot', cosR, a.captureMinRollDot, cosR >= a.captureMinRollDot, ''));
     return { compatible: mate, acquire: { ok: acquire.every((c) => c.ok), checks: acquire }, capture: { ok: acquire.every((c) => c.ok) && capture.every((c) => c.ok), checks: capture } };
+  }
+
+  /** The claw (ModuleGrappleNode) of a part id, or null. It has no magnets: the game captures a target that is inside captureRange, faced within captureMinFwdDot and slower than captureMaxRvel. */
+  function grappleSpec(id) {
+    const fd = FD.parts[id], d = fd && fd.dock && fd.dock.find((x) => x.grapple);
+    return d ? { id: id, type: d.type, captureRange: d.captureRange, captureMinFwdDot: d.captureMinFwdDot, captureMaxRvel: d.captureMaxRvel } : null;
+  }
+  /** Will the claw close on a target? state: { dist (m from the claw's node to the target's grab point), angle (deg off the claw's axis), speed (m/s relative) }. */
+  function grapple(id, state) {
+    const g = grappleSpec(id);
+    if (!g) return null;
+    const cosA = Math.cos((state.angle || 0) * DEG), row = (name, value, limit, ok, unit) => ({ name: name, value: value, limit: limit, ok: ok, unit: unit });
+    const checks = [row('Distance', state.dist, g.captureRange, state.dist < g.captureRange, 'm'), row('Facing dot', cosA, g.captureMinFwdDot, cosA > g.captureMinFwdDot, ''),
+      row('Relative speed', state.speed, g.captureMaxRvel, state.speed <= g.captureMaxRvel, 'm/s')];
+    return { ok: checks.every((c) => c.ok), checks: checks, tolerances: { lateral: g.captureRange, angle: Math.acos(Math.min(1, g.captureMinFwdDot)) / DEG, speed: g.captureMaxRvel } };
   }
 
   /** The widest the ports may be misaligned for the game to capture: lateral offset (m, the capture range), angle (deg), roll if limited. */
@@ -242,5 +257,5 @@
     return { best: rows[0] || null, rows: rows, bySpeed: bySpeed, errors: errs.length, evals: res.evals };
   }
 
-  return { optimize: optimize, spec: spec, ports: ports, compatible: compatible, pull: pull, turn: turn, contact: contact, tolerances: tolerances, approach: approach, body: body, simulate: simulate, tweakRange: tweakRange, DEFAULTS: DEFAULTS };
+  return { grappleSpec: grappleSpec, grapple: grapple, optimize: optimize, spec: spec, ports: ports, compatible: compatible, pull: pull, turn: turn, contact: contact, tolerances: tolerances, approach: approach, body: body, simulate: simulate, tweakRange: tweakRange, DEFAULTS: DEFAULTS };
 });

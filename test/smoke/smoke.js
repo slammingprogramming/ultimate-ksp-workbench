@@ -118,6 +118,7 @@ async function main() {
     await page.click('#tab-rendezvous button:has-text("Search the cheapest intercept")');
     await page.waitForSelector('#tab-rendezvous >> text=Burn to match', { timeout: 30000 });
     await page.waitForSelector('#tab-rendezvous >> text=The pull of the magnets', { timeout: 30000 });
+    await page.waitForSelector('#tab-rendezvous >> text=Claw (grapple)', { timeout: 10000 });
     assert.ok(!/null|undefined|NaN/.test(await page.innerText('#tab-rendezvous')), 'rendezvous tab shows no null/undefined/NaN');
     step('rendezvous');
 

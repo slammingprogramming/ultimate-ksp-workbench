@@ -22,3 +22,7 @@ The card at the bottom of the tab uses the game's own rules for docking ports (`
 The magnet strength is the slider "Docking Acquire Force" (0 to 200 %, default 100): the field **Magnet strength %** sets it, the card flies the two ports together in a plane (force and torque from the game's code) and says whether they capture and which strengths do. Not modelled: contact between the port faces, your RCS, the roll check of the ports that have one (none of the stock ports do) and which way a port faces on an unusual craft (every port faces along its part's +Y). The game's magnets have no damping in the code that was read, so a light vessel pair reaches the capture range faster than 0.3 m/s from the pull alone: the card says so, as a reason to come in slowly, not as proof that docking fails. Not compared with a docking in the game.
 
 The code is `js/rendezvous.js` (orbits) and `js/docking.js` (ports).
+
+## Claws (grapple)
+
+The *Claw (grapple)* card checks the Advanced Grabbing Unit and the Klaw against the game's capture rule (`ModuleGrappleNode`): inside the capture range (10 cm), within the facing angle (cos 0.733, about 43 degrees) and slower than 1 m/s relative speed. The claw has no magnets. Asteroid and comet masses are not predicted: an asteroid's mass is the volume of a mesh the game generates from a random seed and radius multiplier times its density, and the numbers for that are in a Unity asset that this app does not read, so read the mass in the game.
