@@ -4,6 +4,10 @@ All notable changes to Ultimate KSP Workbench (called KSP CommNet Workbench up t
 
 ## [Unreleased]
 
+### Changed
+- **Builder loader check follows the game's template loader** (`ShipTemplate.LoadShip`): the root is the one part nobody lists as a child, names are cut at the first underscore, no root is an error.
+- **Astronaut Complex**: the active crew count (available, assigned, missing) is shown against the limit; the "Max Level" figure is documented as display-only (no enforcement found in 17 game classes).
+
 ## [1.9.0] - 2026-12-31
 
 ### Added

@@ -131,3 +131,7 @@ An imported save lists its asteroids and comets. The game builds an asteroid's m
 ## What a saved contract asks for
 
 The *Contracts in the save* table shows type, body and rewards; hover a contract name to see the rest of what it asks for (subject, rock type, orbit numbers and the like, as the save writes them) and each parameter with its state, nested ones indented. New offers cannot be predicted (the game seeds each refresh from the clock), but anything already in the save is shown in full.
+
+### Astronaut Complex limits, as far as the game code shows
+
+The crew limit (5 / 12 / unlimited by level) is checked when you hire and when the game auto-fills a vessel's crew (`KerbalRoster.DefaultCrewForVessel`); the count is crew members who are available, assigned or missing (not the dead, not applicants). The "Max Level" figure appears in the facility info, but searching 17 game classes found no code that enforces it (the highest level is fixed by the five experience thresholds), so the app shows it and says so.

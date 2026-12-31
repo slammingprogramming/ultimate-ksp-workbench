@@ -298,3 +298,19 @@ test('fuel margin: sizing for a target plus a margin gives that much extra delta
   assert.equal(no.done, false);
   assert.match(no.text, /10% margin/);
 });
+
+test('validateFile finds the root the way the game does: the one part that is nobody\'s child', () => {
+  const doc = B.newDoc({ type: 'VAB' });
+  const pod = B.addRoot(doc, 'mk1pod_v2');
+  B.addStack(doc, pod, 'fuelTank');
+  const text = B.serialize(doc);
+  const ids = Array.from(text.matchAll(/^\tpart = (\S+)/gm)).map((m) => m[1]);
+  // make the root somebody's child too: nothing is left to be the root
+  const cyc = text.replace(/(\tpart = fuelTank_\d+\n)/, '$1\tlink = ' + ids[0] + '\n');
+  assert.match(C.validateFile(cyc).filter((x) => x.severity === 'error').map((x) => x.text).join('|'), /cannot locate the root/);
+  // the root need not be the first part in the file
+  const parts = text.split(/(?=PART\n\{)/);
+  assert.equal(parts.length, 3);
+  const swapped = [parts[0], parts[2], parts[1]].join('');
+  assert.deepEqual(C.validateFile(swapped).filter((x) => x.severity === 'error'), []);
+});

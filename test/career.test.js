@@ -510,3 +510,10 @@ test('collected science is summed per world from the subjects of a save', () => 
   assert.equal(mun.open.length, 1); assert.equal(mun.open[0].left, 5);
   assert.equal(kerbin.open.length, 0);
 });
+
+test('active crew: available, assigned and missing crew count against the Astronaut Complex limit; the dead and applicants do not', () => {
+  const Career = require('../js/career.js');
+  const k = (type, state) => ({ type: type, state: state });
+  assert.equal(Career.activeCrew([k('Crew', 'Available'), k('Crew', 'Assigned'), k('Crew', 'Missing'), k('Crew', 'Dead'), k('Applicant', 'Available')]), 3);
+  assert.equal(Career.activeCrew([]), 0);
+});

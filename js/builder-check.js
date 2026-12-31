@@ -505,7 +505,7 @@
   }
 
   /** The rules the game's craft loader holds a file to, applied to craft file TEXT (the whole file as it would be written, not the in-memory document). The loader itself cannot be run here, so
-   *  this is a stand-in built from what a load needs: a header with a known type, a first part that is the root, every part id unique and known to the part list, every link / symmetry / node
+   *  this is a stand-in built from what a load needs: a header with a known type, a root part found the way the game finds it (the one part that is nobody's child), every part id unique and known to the part list, every link / symmetry / node
    *  reference pointing at a part that exists (and the mirror references agreeing), a single tree with every part reached from the root, resources the game knows with amounts inside their
    *  maxima, finite numbers and unit quaternions, and balanced braces. Returns [{ severity: 'error'|'warn', text }]; no errors is the best this tool can promise short of loading it in KSP. */
   function validateFile(text) {
@@ -525,7 +525,7 @@
     const vals = (n, k) => n.vals.filter((x) => x[0] === k).map((x) => String(x[1]).trim());
     const ids = new Map();
     kids.forEach((n, i) => { const id = val(n, 'part'); if (!id) err('Part ' + (i + 1) + ' has no "part" line.'); else if (ids.has(id)) err('Part id ' + id + ' appears twice.'); else ids.set(id, i); });
-    const known = (id) => { const nm = id.replace(/_\d+$/, ''); return !!(B.keyOf(nm) || B.def(nm)); };
+    const known = (id) => { const nm = id.split('_')[0]; return !!(B.keyOf(nm) || B.def(nm)); };
     const nums = (str, n) => { const a = str.split(',').map(Number); return a.length === n && a.every(Number.isFinite) ? a : null; };
     const linked = new Map();
     kids.forEach((n, i) => {
@@ -544,8 +544,12 @@
         else if (a > m + 1e-6) err(id + ': ' + rn + ' amount ' + a + ' is above its maximum ' + m + '.');
       }
     });
-    const root0 = val(kids[0], 'part');
-    if (linked.has(root0)) warn('The first part (' + root0 + ') is linked from another part.');
+    // the root as the game finds it (ShipTemplate.LoadShip): take every part id, strike out each one that is listed as somebody's child (`link`); exactly one must remain. None = "Could not locate
+    // root part"; several = the game logs "entries remain after eliminating all parts listed as children. This is probably wrong." and carries on with the first.
+    const left = Array.from(ids.keys()).filter((k) => !linked.has(k));
+    if (!left.length) { err('No part is left once every linked child is struck out, so the game cannot locate the root part.'); return out; }
+    if (left.length > 1) warn(left.length + ' parts are not the child of any part (' + left.slice(0, 3).join(', ') + (left.length > 3 ? ', ...' : '') + '); the game warns that this is probably wrong.');
+    const root0 = left[0];
     // reachable from the root over every connection a part has (child links, stack and surface attachments), either way round
     const adj = new Map(Array.from(ids.keys()).map((k) => [k, new Set()]));
     const tie = (a, b) => { if (adj.has(a) && adj.has(b)) { adj.get(a).add(b); adj.get(b).add(a); } };

@@ -682,6 +682,8 @@
   function xpLevel(xp) { let l = 0; while (l < XP_LEVELS.length && xp >= XP_LEVELS[l]) l++; return l; }
   // The Astronaut Complex (GameVariables.GetActiveCrewLimit / GetCrewLevelLimit, by the facility level 1-3): how many kerbals may be active, and the "Max Level" of kerbal it lists.
   const CREW_LIMIT = [5, 12, Infinity], CREW_MAX_LEVEL = [1, 3, 5];
+  /** Kerbals that count against the Astronaut Complex's crew limit (KerbalRoster.GetActiveCrewCount): crew members (not applicants) who are available, assigned to a vessel or missing; the dead do not count. */
+  const activeCrew = (kerbals) => (kerbals || []).filter((k) => (k.type || 'Crew') === 'Crew' && /^(Available|Assigned|Missing)$/i.test(k.state || 'Available')).length;
   const crewLimit = (level) => CREW_LIMIT[Math.max(0, Math.min(2, (level || 1) - 1))];
   const crewMaxLevel = (level) => CREW_MAX_LEVEL[Math.max(0, Math.min(2, (level || 1) - 1))];
   /** Trips (lists of events) that earn points, to plan from: the points each is worth on top of the flights done. */
@@ -719,7 +721,7 @@
 
   return {
     scienceDone: scienceDone,
-    XP_TYPES: XP_TYPES, XP_LEVELS: XP_LEVELS, xpValue: xpValue, xpOfLog: xpOfLog, xpGain: xpGain, xpLevel: xpLevel, crewLimit: crewLimit, crewMaxLevel: crewMaxLevel, xpTrips: xpTrips,
+    XP_TYPES: XP_TYPES, XP_LEVELS: XP_LEVELS, xpValue: xpValue, xpOfLog: xpOfLog, xpGain: xpGain, xpLevel: xpLevel, crewLimit: crewLimit, activeCrew: activeCrew, crewMaxLevel: crewMaxLevel, xpTrips: xpTrips,
     hireCost: hireCost, CRAFT_LIMITS: CRAFT_LIMITS, fitsSize: fitsSize,
     transmitBonus: transmitBonus, transmitValue: transmitValue, SCIENCE_SIGNAL: SCIENCE_SIGNAL,
     strategyEffect: strategyEffect, strategyTable: strategyTable, strategyCost: strategyCost,
