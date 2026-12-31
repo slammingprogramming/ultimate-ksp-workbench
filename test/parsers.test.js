@@ -291,3 +291,13 @@ test('ModuleManager patches of part definitions flatten to parseable parts (used
   assert.equal(a[0].mass, 0.21);
   assert.equal(a[0].tech, 'unmannedTech');
 });
+
+test('parseCareer keeps what a contract asks for and the state of its parameters', () => {
+  const sfs = 'GAME\n{\n\tSCENARIO\n\t{\n\t\tname = ContractSystem\n\t\tCONTRACTS\n\t\t{\n\t\t\tCONTRACT\n\t\t\t{\n\t\t\t\ttype = ROCScienceRetrievalContract\n\t\t\t\tstate = Active\n\t\t\t\tvalues = 1,2,3,4,5,6,7,8,9,10,11,12\n\t\t\t\tbody = Mun\n\t\t\t\trocType = MunStone\n\t\t\t\tPARAM\n\t\t\t\t{\n\t\t\t\t\tname = CollectROCScienceRetrieval\n\t\t\t\t\tstate = Complete\n\t\t\t\t\tsubjectId = ROCScience_MunStone@MunSrfLanded\n\t\t\t\t}\n\t\t\t\tPARAM\n\t\t\t\t{\n\t\t\t\t\tname = Outer\n\t\t\t\t\tstate = Incomplete\n\t\t\t\t\tPARAM\n\t\t\t\t\t{\n\t\t\t\t\t\tname = Inner\n\t\t\t\t\t\tstate = Incomplete\n\t\t\t\t\t}\n\t\t\t\t}\n\t\t\t}\n\t\t}\n\t}\n}\n';
+  const c = P.parseCareer(sfs).contracts[0];
+  assert.equal(c.info.rocType, 'MunStone');
+  assert.equal(c.info.body, 'Mun');
+  assert.equal(c.info.guid, undefined);
+  assert.deepEqual(c.params.map((p) => [p.name, p.state, p.depth]), [['CollectROCScienceRetrieval', 'Complete', 0], ['Outer', 'Incomplete', 0], ['Inner', 'Incomplete', 1]]);
+  assert.equal(c.params[0].info.subjectId, 'ROCScience_MunStone@MunSrfLanded');
+});

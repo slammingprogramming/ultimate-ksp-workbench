@@ -447,24 +447,26 @@
   /** Carry only the fuel a target delta-v needs: every tank is filled to the same share (liquid fuel and oxidiser together, so the mixture stays right), the smallest share that still
    *  gives `target` m/s, found by bisection. Less fuel is less mass and less money, and a lighter rocket has more thrust-to-weight. Returns what it did, including the delta-v at full
    *  tanks when the target cannot be reached. */
-  function trimFuel(doc, target, opts) {
+  function trimFuel(doc, target0, opts) {
+    const margin = Math.max(0, (opts && opts.margin) || 0), target = target0 * (1 + margin / 100), mtxt = margin ? ' (' + Math.round(target0) + ' m/s plus a ' + margin + '% margin)' : '';
     const tanks = tanksOf(doc);
     if (!tanks.length) return { done: false, text: 'No tanks to trim.' };
     const full = tanks.map((p) => FUELS.map((r) => (p.res[r] ? p.res[r][1] : 0)));
     const set = (f) => tanks.forEach((p, i) => FUELS.forEach((r, k) => { if (p.res[r]) p.res[r][0] = full[i][k] * f; }));
     set(1);
     const top = dvQuick(doc, opts);
-    if (!(top >= target)) return { done: false, dv: top, text: 'Even with every tank full the stages give ' + Math.round(top) + ' m/s, short of ' + Math.round(target) + ': it needs more fuel or a better engine, not less.' };
+    if (!(top >= target)) return { done: false, dv: top, text: 'Even with every tank full the stages give ' + Math.round(top) + ' m/s, short of ' + Math.round(target) + mtxt + ': it needs more fuel or a better engine, not less.' };
     let lo = 0, hi = 1;
     for (let k = 0; k < 24; k++) { const mid = (lo + hi) / 2; set(mid); if (dvQuick(doc, opts) >= target) hi = mid; else lo = mid; }
     set(hi);
-    return { done: true, fraction: hi, dv: dvQuick(doc, opts), text: 'Tanks filled to ' + (hi * 100).toFixed(1) + '% (' + Math.round(dvQuick(doc, opts)) + ' m/s, the target is ' + Math.round(target) + ').' };
+    return { done: true, fraction: hi, dv: dvQuick(doc, opts), text: 'Tanks filled to ' + (hi * 100).toFixed(1) + '% (' + Math.round(dvQuick(doc, opts)) + ' m/s, the target is ' + Math.round(target) + mtxt + ').' };
   }
 
   /** Split the fuel between the stages for the lightest (or cheapest) rocket that still gives `target` m/s with at least `minTwr` thrust-to-weight at lift-off. Tanks that are dropped together
    *  (same separator, `sepI`) are one group and get one share of full; the search moves each share in steps of 5% (js/optimize.js). The same target with every tank trimmed to one share
    *  (`trimFuel`) is the baseline it is compared against. opts: objective 'mass' (default) or 'cost', minTwr (1.2 when the craft has engines), gravity. Leaves the best split in the tanks. */
-  function optimizeFuel(doc, target, opts) {
+  function optimizeFuel(doc, target0, opts) {
+    const margin = Math.max(0, (opts && opts.margin) || 0), target = target0 * (1 + margin / 100), mtxt = margin ? ' (' + Math.round(target0) + ' m/s plus a ' + margin + '% margin)' : '';
     opts = opts || {};
     const Opt = typeof module === 'object' && module.exports ? require('./optimize.js') : GLOBAL.KSPOptimize;
     const tanks = tanksOf(doc);
@@ -482,8 +484,8 @@
     };
     apply(Object.fromEntries(keys.map((k, i) => ['g' + i, 1])));
     const top = figures();
-    if (!(top.dv >= target)) return { done: false, dv: top.dv, text: 'Even with every tank full the stages give ' + Math.round(top.dv) + ' m/s, short of ' + Math.round(target) + ': it needs more fuel or a better engine.' };
-    const before = trimFuel(doc, target, opts), base = figures();
+    if (!(top.dv >= target)) return { done: false, dv: top.dv, text: 'Even with every tank full the stages give ' + Math.round(top.dv) + ' m/s, short of ' + Math.round(target) + mtxt + ': it needs more fuel or a better engine.' };
+    const before = trimFuel(doc, target0, opts), base = figures();
     const dims = keys.map((k, i) => ({ name: 'g' + i, lo: 0.05, hi: 1, step: 0.05 }));
     const res = Opt.search((x) => {
       apply(x);
@@ -492,11 +494,11 @@
       const tw = f.twr !== null && f.twr < minTwr ? 1e6 * (minTwr - f.twr) : 0;
       return (byCost ? f.cost : f.mass) + tw;
     }, dims, { budget: 600, maxEval: 4000 });
-    if (!res.best || !(res.best.score < 1e5)) { apply(Object.fromEntries(keys.map((k, i) => ['g' + i, before.fraction || 1]))); return { done: false, text: 'No split of the fuel reaches ' + Math.round(target) + ' m/s with ' + minTwr + ' thrust-to-weight; trimmed every tank evenly instead.' }; }
+    if (!res.best || !(res.best.score < 1e5)) { apply(Object.fromEntries(keys.map((k, i) => ['g' + i, before.fraction || 1]))); return { done: false, text: 'No split of the fuel reaches ' + Math.round(target) + ' m/s' + mtxt + ' with ' + minTwr + ' thrust-to-weight; trimmed every tank evenly instead.' }; }
     apply(res.best.x);
     const now = figures();
     const better = byCost ? now.cost < base.cost - 1 : now.mass < base.mass - 1e-4;
-    if (!better) { apply(Object.fromEntries(keys.map((k, i) => ['g' + i, before.fraction]))); return { done: true, same: true, groups: keys.length, text: 'An even share in every tank is already the best split for ' + Math.round(target) + ' m/s.' }; }
+    if (!better) { apply(Object.fromEntries(keys.map((k, i) => ['g' + i, before.fraction]))); return { done: true, same: true, groups: keys.length, text: 'An even share in every tank is already the best split for ' + Math.round(target) + ' m/s' + mtxt + '.' }; }
     return { done: true, groups: keys.length, shares: keys.map((k, i) => res.best.x['g' + i]), dv: now.dv, mass: now.mass, cost: now.cost, twr: now.twr, evenMass: base.mass, evenCost: base.cost,
       text: 'Fuel split over ' + keys.length + ' stages (' + keys.map((k, i) => Math.round(res.best.x['g' + i] * 100) + '%').join(', ') + ' of full, top first): ' + now.mass.toFixed(2) + ' t instead of ' + base.mass.toFixed(2) + ' t, ' +
       Math.round(now.cost) + ' funds instead of ' + Math.round(base.cost) + ', ' + Math.round(now.dv) + ' m/s' + (now.twr !== null ? ', thrust-to-weight ' + now.twr.toFixed(2) + ' at lift-off' : '') + '.' };

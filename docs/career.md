@@ -127,3 +127,7 @@ Import a save on this tab and the card can start from any kerbal's real log, sho
 ## Asteroids, comets and the science already collected
 
 An imported save lists its asteroids and comets. The game builds an asteroid's mesh, and so its mass, the first time you load it near them; the mass is then saved with the part. Before that the file holds the prefab's 150 t placeholder, which the app shows as "not loaded yet". The size class letter comes from the object's discovery record or the saved prefab. Science subjects in the save are summed per world: earned, cap, and what is still open in the subjects you have met.
+
+## What a saved contract asks for
+
+The *Contracts in the save* table shows type, body and rewards; hover a contract name to see the rest of what it asks for (subject, rock type, orbit numbers and the like, as the save writes them) and each parameter with its state, nested ones indented. New offers cannot be predicted (the game seeds each refresh from the clock), but anything already in the save is shown in full.

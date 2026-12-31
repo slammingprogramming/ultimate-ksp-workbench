@@ -420,6 +420,27 @@
     return out;
   }
 
+  // what a saved contract asks for: its own fields minus bookkeeping (subject, rock type, orbit numbers, ...), and its parameters with their state, nested ones flattened
+  const CONTRACT_SKIP = /^(guid|type|prestige|seed|state|viewed|agent|agentName|deadlineType|expiryType|values|name|disableOnStateChange|hidden|completeBeforeDeadline|title|notes|synopsis)$/;
+  function contractInfo(c) {
+    const o = {};
+    for (const [k, v] of c.vals) if (!CONTRACT_SKIP.test(k) && v !== '' && !/^#autoLOC/.test(String(v)) && o[k] === undefined) o[k] = String(v);
+    return o;
+  }
+  function contractParams(c) {
+    const out = [];
+    const walk = (n, depth) => {
+      for (const p of n.children.filter((x) => x.name === 'PARAM')) {
+        const info = {};
+        for (const [k, v] of p.vals) if (!/^(name|state|values|disableOnStateChange|hidden|completeBeforeDeadline|title|notes)$/.test(k) && v !== '' && !/^#autoLOC/.test(String(v)) && info[k] === undefined) info[k] = String(v);
+        out.push({ name: get(p, 'name') || '', state: get(p, 'state') || '', depth: depth, info: info });
+        walk(p, depth + 1);
+      }
+    };
+    walk(c, 0);
+    return out;
+  }
+
   /** Career state from a persistent.sfs: funds, science, reputation, facility levels, researched tech, bought parts,
    *  contracts, strategies and the difficulty multipliers. Fields the save does not have come back null. */
   function parseCareer(text) {
@@ -507,6 +528,7 @@
             type: (get(c, 'type') || '').replace(/Contract$/, ''), state: state, body: get(c, 'body') || '', agent: get(c, 'agentName') || '',
             prestige: num(get(c, 'prestige')), advance: v[2] || 0, reward: v[3] || 0, failure: v[4] || 0, sci: v[5] || 0, rep: v[6] || 0, repFail: v[7] || 0,
             deadline: v[10] || null,
+            info: contractInfo(c), params: contractParams(c),
           });
         }
       } else if (name === 'ProgressTracking') {

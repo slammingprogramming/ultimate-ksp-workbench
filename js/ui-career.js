@@ -419,6 +419,12 @@
           h('div', { class: 'status bad', text: r.reason }));
     }
 
+    // the hover text of a contract row: what it asks for (its own fields) and how far each parameter is
+    function contractTitle(x) {
+      const bits = Object.keys(x.info || {}).slice(0, 8).map((k) => k + ': ' + x.info[k]);
+      const ps = (x.params || []).map((p) => '\u00a0'.repeat(p.depth * 2) + (p.state === 'Complete' ? '\u2713 ' : p.state === 'Failed' ? '\u2717 ' : '\u25cb ') + p.name.replace(/([a-z])([A-Z])/g, '$1 $2') + (Object.keys(p.info).length ? ' (' + Object.keys(p.info).slice(0, 4).map((k) => k + ' ' + p.info[k]).join(', ') + ')' : ''));
+      return bits.concat(ps).join('\n');
+    }
     function contractCard(c, s) {
       if (!s.contracts.length) return null;
       const adv = s.contracts.reduce((a, x) => a + x.advance, 0), rew = s.contracts.reduce((a, x) => a + x.reward, 0);
@@ -429,7 +435,7 @@
         h('div', { class: 'scroll' }, h('table', {},
           h('thead', {}, h('tr', {}, ['State', 'Contract', 'Body', 'Advance', 'Reward', 'Penalty', 'Science', 'Rep', ''].map((t, i) => h('th', { class: i >= 3 && i < 8 ? 'num' : '', text: t })))),
           h('tbody', {}, s.contracts.map((x) => h('tr', {},
-            h('td', { text: x.state }), h('td', { text: x.type.replace(/([a-z])([A-Z])/g, '$1 $2') }), h('td', { text: x.body }),
+            h('td', { text: x.state }), h('td', { text: x.type.replace(/([a-z])([A-Z])/g, '$1 $2'), title: contractTitle(x) }), h('td', { text: x.body }),
             h('td', { class: 'num', text: money(x.advance) }), h('td', { class: 'num', text: money(x.reward) }), h('td', { class: 'num', text: money(x.failure) }),
             h('td', { class: 'num', text: String(Math.round(x.sci * 10) / 10) }), h('td', { class: 'num', text: String(Math.round(x.rep * 10) / 10) }),
             h('td', {}, h('button', { class: 'btn small', type: 'button', onclick: () => {
@@ -437,7 +443,7 @@
               c.ledger.push({ id: c.nextId++, day: d + 20, label: x.type + (x.body ? ' ' + x.body : '') + ' contract reward', kind: 'contract', funds: x.reward, sci: x.sci, rep: x.rep });
               changed();
             } }, 'Plan reward'))))))),
-        h('p', { class: 'hint', text: 'Advances (' + money(adv) + ' in total) were already paid when you accepted the active ones.' }));
+        h('p', { class: 'hint', text: 'Hover a contract name to see what it asks for and how far each of its parameters has got. ' + (act.length ? act.map((x) => x.type.replace(/([a-z])([A-Z])/g, '$1 $2') + ': ' + (x.params || []).filter((p) => p.state === 'Complete').length + ' of ' + (x.params || []).length + ' parameters done').join('; ') + '. ' : '') + 'Advances (' + money(adv) + ' in total) were already paid when you accepted the active ones.' }));
     }
 
     // ---- which contracts the game will offer: the weights --------------------------------------------------------

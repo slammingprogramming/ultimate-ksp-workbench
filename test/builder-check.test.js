@@ -270,3 +270,31 @@ test('validateFile accepts every stock craft in the game install', { skip: !have
   }
   assert.deepEqual(bad, []);
 });
+
+test('fuel margin: sizing for a target plus a margin gives that much extra delta-v, and a margin that cannot be met is refused', () => {
+  const doc = B.newDoc({ type: 'VAB' });
+  const pod = B.addRoot(doc, 'mk1pod_v2');
+  const t1 = B.addStack(doc, pod, 'fuelTank');
+  const e1 = B.addStack(doc, t1, 'liquidEngine');
+  const d = B.addStack(doc, e1, 'Decoupler_1');
+  const t2 = B.addStack(doc, d, 'fuelTank_long');
+  B.addStack(doc, t2, 'liquidEngine');
+  C.autoStage(doc);
+  C.fillTanks(doc);
+  C.trimFuel(doc, 2000);
+  const plain = C.analyze(doc).mass;
+  C.fillTanks(doc);
+  const r = C.trimFuel(doc, 2000, { margin: 20 });
+  assert.ok(r.done);
+  assert.ok(Math.abs(C.dvQuick(doc) - 2400) < 3, 'sized for target + 20%: ' + C.dvQuick(doc));
+  assert.ok(C.analyze(doc).mass > plain, 'more margin is more fuel');
+  assert.match(r.text, /20% margin/);
+  C.fillTanks(doc);
+  const o = C.optimizeFuel(doc, 2000, { margin: 20 });
+  assert.ok(o.done && C.dvQuick(doc) >= 2400 - 1, 'split keeps the margin: ' + C.dvQuick(doc));
+  C.fillTanks(doc);
+  const full = C.dvQuick(doc);
+  const no = C.optimizeFuel(doc, full, { margin: 10 });
+  assert.equal(no.done, false);
+  assert.match(no.text, /10% margin/);
+});
