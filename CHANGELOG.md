@@ -4,6 +4,22 @@ All notable changes to Ultimate KSP Workbench (called KSP CommNet Workbench up t
 
 ## [Unreleased]
 
+## [1.9.0] - 2026-12-31
+
+### Added
+- **Parachute heat** (Aircraft tab, `js/chute.js`): the game's safe / risky / unsafe deployment verdict from the canopy's shock temperature, with the fastest safe and risky speeds.
+- **Contracts in a save** now keep what they ask for (subject, rock type, body, orbit numbers...) and the state of each parameter; hover a contract in the Career tab.
+- **Builder: loader check** on Download (`validateFile`): the rules a craft file must meet to load, checked on the text; all stock craft pass.
+- **Builder: fuel margin slider** (0 to 50% extra delta-v) for trim fuel and the best fuel split.
+- **Code of conduct** replaced by the Contributor Covenant 2.1 (reports go over the existing SimpleX channel).
+- **Builder: best fuel split** (lightest or cheapest) between the stages for a target delta-v, with a lift-off thrust-to-weight floor.
+- **Science storage rules** (Maneuvers tab): capacity, repeats, reach and in-flight transfer rules of every data container on a craft. SAS: documented that it is torque-limited (no separate turn-rate cap).
+- **Model files of versions 0 to 3** are read by `scripts/mu.js` (older material block, version-0 renderer, the extra transform float): all stock models of versions 0 to 5 read to the last byte except 21 particle-effect files.
+- **Module Manager path selectors**: `@PART[x]/MODULE[y] { ... }` and `@MODULE[x]/key = v`.
+
+### Fixed
+- **Browser-only bug**: `js/craft.js` and `js/builder-check.js` read `root.KSPFlightData` inside their factory, where `root` is not in scope; a try/catch hid the error in the page, so engine Isp curves and inventory data were missing there (Node was fine). Sea-level / "here" delta-v and the inventory check now work in the browser.
+
 ## [1.8.0] - 2026-12-23
 
 The project is now called **Ultimate KSP Workbench** (it was KSP CommNet Workbench). The GitHub Pages address changed to `https://slammingprogramming.github.io/ultimate-ksp-workbench/`; saved settings and old share links keep working. Releases and the Pages site are now published from version tags only.
@@ -16,15 +32,6 @@ The project is now called **Ultimate KSP Workbench** (it was KSP CommNet Workben
 ### Added (craft builder)
 - **Builder tab** (`js/ui-builder.js`, `js/builder.js`, `js/builder-check.js`, `js/parts-data.js`, docs/builder.md): build a rocket (VAB) or plane (SPH) from the stock parts, see it in side, front and top views with the centres of mass, lift and thrust, and download a `.craft` for the game. Open a craft from the game, change it, save it. Live analysis (mass, price, delta-v by stage, thrust-to-weight, pitch and yaw stability, the turning moment of one-sided drag, thrust off the centre of mass, and for planes the stall speed, top speed, take-off run, glide and wheel position) with plain-language problems and automatic fixes: staging that reproduces the game's own for Kerbal X and Orbiter One, thrust limiters that balance the engines, tail fins. Mirror symmetry for planes. The part catalogue (516 parts including the game's retired ones) is generated from the game's configs; placement is checked on 465 real joints, and all 1.10+ crafts in the game's saves survive a read-and-write round trip. Not loaded in the game itself: say so if the game rejects a craft. Undo and redo (buttons, Ctrl+Z, Ctrl+Y). Inventory check: items carried in a part's inventory against its slots and litres. Undo and redo (buttons, Ctrl+Z, Ctrl+Y). Inventory check: items carried in a part's inventory against its slots and litres. Kerbal experience rules in the Career tab (best entry per body over the whole career log, training entries, Astronaut Complex limits, a kerbal's real log from a save). Claw capture check in the Rendezvous tab.
 - **Delta-v where you are** (Builder): the Analysis shows vacuum, sea-level and "here" figures for a chosen world and altitude, and the stage table has vacuum, sea level and here columns with Isp and thrust-to-weight at that pressure, as the game's own readout does (engine Isp read from each part's curve).
-- **Parachute heat** (Aircraft tab, `js/chute.js`): the game's safe / risky / unsafe deployment verdict from the canopy's shock temperature, with the fastest safe and risky speeds.
-- **Contracts in a save** now keep what they ask for (subject, rock type, body, orbit numbers...) and the state of each parameter; hover a contract in the Career tab.
-- **Builder: loader check** on Download (`validateFile`): the rules a craft file must meet to load, checked on the text; all stock craft pass.
-- **Builder: fuel margin slider** (0 to 50% extra delta-v) for trim fuel and the best fuel split.
-- **Code of conduct** replaced by the Contributor Covenant 2.1 (reports go over the existing SimpleX channel).
-- **Builder: best fuel split** (lightest or cheapest) between the stages for a target delta-v, with a lift-off thrust-to-weight floor.
-- **Science storage rules** (Maneuvers tab): capacity, repeats, reach and in-flight transfer rules of every data container on a craft. SAS: documented that it is torque-limited (no separate turn-rate cap).
-- **Model files of versions 0 to 3** are read by `scripts/mu.js` (older material block, version-0 renderer, the extra transform float): all stock models of versions 0 to 5 read to the last byte except 21 particle-effect files.
-- **Module Manager path selectors**: `@PART[x]/MODULE[y] { ... }` and `@MODULE[x]/key = v`.
 - **From a save**: kerbals with their flight logs, asteroids and comets (the real mass once the object was loaded in the game, otherwise flagged unknown), science collected per world. Optimisers: trim the fuel to a target delta-v (bisection on the tank fill) and slide the main wings until a plane is stable with a healthy margin.
 
 ### Added (maneuvers, intake fix)
